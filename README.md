@@ -217,6 +217,42 @@ if (isset($_ENV['CLOUDFLARE_ZONE_ID'])) {
 - Perfect for multi-environment workflows (dev/staging/production)
 - Highest security level
 
+### Relay mode (hosting providers)
+
+Some hosting providers keep the Cloudflare zone and token themselves and run a
+small relay next to each site. In relay mode this site holds no Cloudflare
+credentials at all: every purge is handed to the relay over a local Unix
+socket, and the relay decides whether and how to call Cloudflare.
+
+Relay mode is on only when both of these are true:
+
+1. The **Cloudflare Purge Relay** submodule (`cloudflare_purge_relay`) is
+   enabled.
+2. `settings.php` sets the relay socket to an absolute path with no scheme:
+
+```php
+$settings['cloudflare_purge_relay_socket'] = '/run/your-host/edge.sock';
+```
+
+A relative path, an empty value, or any value containing `://` keeps relay
+mode off, and the normal credential checks apply.
+
+In relay mode:
+
+- The credentials form and the status report show "Relay mode" instead of a
+  missing-credentials warning.
+- No zone ID, token, API key, email or authentication header leaves the site.
+  The relay receives one JSON object per purge:
+  `{"v":1,"kind":"urls|hostnames|tags|prefixes|everything","items":[...]}`
+  (at most 100 items and 16384 bytes, 2 second deadline).
+- "accepted" from the relay is a successful purge. "refused" is a failure that
+  the queue is not asked to retry. "busy", a socket error or a timeout is a
+  failure that the queue retries.
+- Log lines name a reason word only, never URLs or tags.
+
+Relay mode needs a relay from your hosting provider. Without one, leave the
+submodule disabled.
+
 ### Auto-Purge Settings (Optional)
 
 Navigate to **Configuration** » **Cloudflare Purge** » **Auto-Purge Settings**  

@@ -6,6 +6,8 @@ namespace Drupal\Tests\cloudflare_purge\Unit;
 
 use PHPUnit\Framework\Attributes\Group;
 use Drupal\cloudflare_purge\CloudflarePurgeResult;
+use Drupal\cloudflare_purge\CloudflarePurgeSettings;
+use Drupal\cloudflare_purge\CredentialResolverInterface;
 use Drupal\cloudflare_purge\Plugin\QueueWorker\CloudflarePurgeQueueWorker;
 use Drupal\cloudflare_purge\PurgeInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
@@ -44,11 +46,13 @@ class CloudflarePurgeQueueWorkerTest extends TestCase {
    * @param int $lastFullPurge
    *   The timestamp the state service reports for the last full zone purge; 0
    *   (the default) means no full purge has run.
+   * @param \Drupal\cloudflare_purge\CredentialResolverInterface|null $credentialResolver
+   *   An optional credential resolver; omitted means the worker gets none.
    *
    * @return \Drupal\cloudflare_purge\Plugin\QueueWorker\CloudflarePurgeQueueWorker
    *   The worker under test.
    */
-  private function buildWorker(array $configMap, PurgeInterface $purgeService, ?LoggerChannelInterface $logger = NULL, ?QueueFactory $queueFactory = NULL, int $lastFullPurge = 0): CloudflarePurgeQueueWorker {
+  private function buildWorker(array $configMap, PurgeInterface $purgeService, ?LoggerChannelInterface $logger = NULL, ?QueueFactory $queueFactory = NULL, int $lastFullPurge = 0, ?CredentialResolverInterface $credentialResolver = NULL): CloudflarePurgeQueueWorker {
     $config = $this->createStub(ImmutableConfig::class);
     $config->method('get')->willReturnCallback(static fn(string $key) => $configMap[$key] ?? NULL);
 
@@ -72,7 +76,93 @@ class CloudflarePurgeQueueWorkerTest extends TestCase {
       $queueFactory,
       $configFactory,
       $state,
+      $credentialResolver,
     );
+  }
+
+  /**
+   * Builds a credential resolver stub reporting the given auth method.
+   *
+   * @param string $method
+   *   One of the CloudflarePurgeSettings::AUTH_* constants.
+   *
+   * @return \Drupal\cloudflare_purge\CredentialResolverInterface
+   *   The stub.
+   */
+  private function resolverFor(string $method): CredentialResolverInterface {
+    $resolver = $this->createStub(CredentialResolverInterface::class);
+    $resolver->method('getAuthMethod')->willReturn($method);
+    return $resolver;
+  }
+
+  /**
+   * Runs one item that the purge service answers with the given result.
+   *
+   * Asserts the item is never requeued and returns the logged error lines.
+   *
+   * @param \Drupal\cloudflare_purge\CloudflarePurgeResult $result
+   *   The purge result.
+   * @param \Drupal\cloudflare_purge\CredentialResolverInterface|null $resolver
+   *   The resolver handed to the worker.
+   *
+   * @return array<int, array{0: string, 1: array<string, mixed>}>
+   *   Each error() call as [message, context].
+   */
+  private function runRefusal(CloudflarePurgeResult $result, ?CredentialResolverInterface $resolver): array {
+    $purgeService = $this->createStub(PurgeInterface::class);
+    $purgeService->method('purgeByTags')->willReturn($result);
+
+    $errors = [];
+    $logger = $this->createMock(LoggerChannelInterface::class);
+    $logger->method('error')->willReturnCallback(
+      static function (string|\Stringable $message, array $context = []) use (&$errors): void {
+        $errors[] = [(string) $message, $context];
+      },
+    );
+    $logger->expects($this->never())->method('warning');
+
+    $queueFactory = $this->createMock(QueueFactory::class);
+    $queueFactory->expects($this->never())->method('get');
+
+    $worker = $this->buildWorker([], $purgeService, $logger, $queueFactory, 0, $resolver);
+    $worker->processItem(['tags' => ['node:1', 'secret:tag'], 'timestamp' => time(), 'retries' => 0]);
+    return $errors;
+  }
+
+  /**
+   * Relay mode: a refusal logs only the reason word and is not retried.
+   */
+  public function testRelayRefusalLogsReasonWordWithoutRetry(): void {
+    $errors = $this->runRefusal(
+      new CloudflarePurgeResult(FALSE, 403, CloudflarePurgeSettings::relayRefusalMessage('too_many_items')),
+      $this->resolverFor(CloudflarePurgeSettings::AUTH_RELAY),
+    );
+
+    $this->assertSame([['Relay refused the purge request: @reason', ['@reason' => 'too_many_items']]], $errors);
+  }
+
+  /**
+   * Relay mode: a 403 with no reason word logs "unknown", never the message.
+   */
+  public function testRelayRefusalWithoutWordLogsUnknown(): void {
+    $errors = $this->runRefusal(
+      new CloudflarePurgeResult(FALSE, 403, 'Purge relay sent an unexpected answer.'),
+      $this->resolverFor(CloudflarePurgeSettings::AUTH_RELAY),
+    );
+
+    $this->assertSame([['Relay refused the purge request: @reason', ['@reason' => 'unknown']]], $errors);
+  }
+
+  /**
+   * Bearer, legacy and no resolver keep the credentials text, no retry.
+   */
+  public function testAuthErrorOutsideRelayKeepsCredentialsText(): void {
+    $expected = [['Authentication error while purging cache tags. Check credentials.', []]];
+    foreach ([CloudflarePurgeSettings::AUTH_BEARER, CloudflarePurgeSettings::AUTH_LEGACY] as $method) {
+      $errors = $this->runRefusal(new CloudflarePurgeResult(FALSE, 403, 'Forbidden'), $this->resolverFor($method));
+      $this->assertSame($expected, $errors, $method);
+    }
+    $this->assertSame($expected, $this->runRefusal(new CloudflarePurgeResult(FALSE, 401, 'Unauthorized'), NULL));
   }
 
   /**

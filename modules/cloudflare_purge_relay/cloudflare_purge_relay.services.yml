@@ -1,0 +1,18 @@
+services:
+  # Socket I/O for the relay client, behind an interface so tests can swap it.
+  cloudflare_purge_relay.transport:
+    class: Drupal\cloudflare_purge_relay\UnixSocketRelayTransport
+
+  Drupal\cloudflare_purge_relay\RelayTransportInterface: '@cloudflare_purge_relay.transport'
+
+  # Wraps the base API client. Relay mode off: every call goes to the inner
+  # client unchanged. Relay mode on: the inner client is never called and no
+  # zone ID, token, key or email leaves the site.
+  cloudflare_purge_relay.api:
+    class: Drupal\cloudflare_purge_relay\RelayPurgeApi
+    decorates: cloudflare_purge.api
+    arguments:
+      - '@.inner'
+      - '@cloudflare_purge.credential_resolver'
+      - '@cloudflare_purge_relay.transport'
+      - '@logger.channel.cloudflare_purge'

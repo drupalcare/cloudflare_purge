@@ -13,6 +13,7 @@ use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\Core\Site\Settings;
 use Drupal\Tests\UnitTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * Tests for the CredentialResolver service.
@@ -32,10 +33,15 @@ class CredentialResolverTest extends UnitTestCase {
    *   The value returned by Settings::get('cloudflare_purge_credentials').
    * @param bool $keyModule
    *   Whether the Key module is "installed".
+   * @param bool $relayModule
+   *   Whether the relay submodule is "enabled".
+   * @param array<string, mixed> $extraSettings
+   *   Further settings.php values, e.g. the relay socket path.
    */
-  private function createResolver(array $config = [], ?array $settingsOverride = NULL, bool $keyModule = FALSE): CredentialResolver {
+  private function createResolver(array $config = [], ?array $settingsOverride = NULL, bool $keyModule = FALSE, bool $relayModule = FALSE, array $extraSettings = []): CredentialResolver {
     // Control the static Settings singleton.
-    new Settings($settingsOverride === NULL ? [] : ['cloudflare_purge_credentials' => $settingsOverride]);
+    $settings = $settingsOverride === NULL ? [] : ['cloudflare_purge_credentials' => $settingsOverride];
+    new Settings($settings + $extraSettings);
 
     $immutable = $this->createStub(ImmutableConfig::class);
     $immutable->method('get')->willReturnCallback(
@@ -47,7 +53,8 @@ class CredentialResolverTest extends UnitTestCase {
 
     $moduleHandler = $this->createStub(ModuleHandlerInterface::class);
     $moduleHandler->method('moduleExists')->willReturnCallback(
-      static fn(string $module): bool => $module === 'key' && $keyModule,
+      static fn(string $module): bool => ($module === 'key' && $keyModule)
+        || ($module === CloudflarePurgeSettings::RELAY_MODULE && $relayModule),
     );
 
     return new CredentialResolver($configFactory, $moduleHandler, NULL);
@@ -253,6 +260,133 @@ class CredentialResolverTest extends UnitTestCase {
       CloudflarePurgeSettings::STORAGE_PLAIN,
       $this->createResolver()->detectStorageMethod(),
     );
+  }
+
+  /**
+   * Builds a resolver with the relay submodule and socket setting controlled.
+   *
+   * @param bool $relayModule
+   *   Whether the relay submodule is "enabled".
+   * @param mixed $socket
+   *   The settings.php relay socket value; NULL leaves the key unset.
+   * @param array<string, mixed>|null $settingsOverride
+   *   The settings.php credential override, if any.
+   * @param array<string, mixed> $config
+   *   Config values for cloudflare_purge.settings.
+   */
+  private function createRelayResolver(bool $relayModule, mixed $socket, ?array $settingsOverride = NULL, array $config = []): CredentialResolver {
+    $extra = $socket === NULL ? [] : [CloudflarePurgeSettings::RELAY_SOCKET_SETTING => $socket];
+    return $this->createResolver($config, $settingsOverride, FALSE, $relayModule, $extra);
+  }
+
+  /**
+   * Relay on: relay method, no secrets handed out, credentials count as set.
+   */
+  public function testRelayModeOn(): void {
+    $resolver = $this->createRelayResolver(TRUE, '/run/drupalcare/edge.sock');
+
+    $this->assertTrue($resolver->isRelayMode());
+    $this->assertSame(CloudflarePurgeSettings::AUTH_RELAY, $resolver->getAuthMethod());
+    $this->assertSame([
+      'use_bearer' => FALSE,
+      'zone_id' => '',
+      'bearer_token' => '',
+      'email' => NULL,
+      'authorization' => NULL,
+    ], $resolver->getCredentials());
+    $this->assertTrue($resolver->hasCredentials());
+  }
+
+  /**
+   * Relay on while settings.php and config also hold credentials: relay wins.
+   *
+   * No zone ID or token may leave the resolver in relay mode.
+   */
+  public function testRelayModeWinsOverStoredCredentials(): void {
+    $resolver = $this->createRelayResolver(
+      TRUE,
+      '/run/drupalcare/edge.sock',
+      ['zone_id' => 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', 'bearer_token' => 'settings-token'],
+      [
+        'zone_id' => 'config-zone',
+        'bearer_token' => 'config-token',
+        'auth_method' => CloudflarePurgeSettings::AUTH_BEARER,
+      ],
+    );
+
+    $this->assertSame(CloudflarePurgeSettings::AUTH_RELAY, $resolver->getAuthMethod());
+    $credentials = $resolver->getCredentials();
+    $this->assertSame('', $credentials['zone_id']);
+    $this->assertSame('', $credentials['bearer_token']);
+    $this->assertNull($credentials['email']);
+    $this->assertNull($credentials['authorization']);
+    $this->assertFalse($credentials['use_bearer']);
+    $this->assertSame(['use_bearer', 'zone_id', 'bearer_token', 'email', 'authorization'], array_keys($credentials));
+  }
+
+  /**
+   * Module enabled but no socket setting: today's resolution, nothing set.
+   */
+  public function testRelayModuleWithoutSocketFallsBack(): void {
+    $resolver = $this->createRelayResolver(TRUE, NULL);
+
+    $this->assertFalse($resolver->isRelayMode());
+    $this->assertSame(CloudflarePurgeSettings::AUTH_BEARER, $resolver->getAuthMethod());
+    $this->assertSame('', $resolver->getCredentials()['zone_id']);
+    $this->assertFalse($resolver->hasCredentials());
+  }
+
+  /**
+   * Socket setting present but module not enabled: today's resolution.
+   */
+  public function testRelaySocketWithoutModuleFallsBack(): void {
+    $resolver = $this->createRelayResolver(FALSE, '/run/drupalcare/edge.sock');
+
+    $this->assertFalse($resolver->isRelayMode());
+    $this->assertSame(CloudflarePurgeSettings::AUTH_BEARER, $resolver->getAuthMethod());
+    $this->assertFalse($resolver->hasCredentials());
+
+    // Existing credentials still resolve exactly as before.
+    $resolver = $this->createRelayResolver(
+      FALSE,
+      '/run/drupalcare/edge.sock',
+      ['zone_id' => 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', 'bearer_token' => 'settings-token'],
+    );
+    $this->assertTrue($resolver->hasCredentials());
+    $this->assertSame('a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', $resolver->getCredentials()['zone_id']);
+  }
+
+  /**
+   * Data provider: socket values that must leave relay mode off.
+   *
+   * @return array<string, array{mixed}>
+   *   Invalid socket setting values.
+   */
+  public static function providerInvalidRelaySocket(): array {
+    return [
+      'unix scheme' => ['unix:///run/x.sock'],
+      'tcp address' => ['tcp://1.2.3.4:9'],
+      'absolute path with scheme inside' => ['/run/tcp://1.2.3.4:9'],
+      'relative path' => ['run/x.sock'],
+      'empty string' => [''],
+      'array' => [['/run/x.sock']],
+      'integer' => [9],
+      'boolean' => [TRUE],
+    ];
+  }
+
+  /**
+   * Invalid socket values leave relay mode off, even with the module enabled.
+   *
+   * @dataProvider providerInvalidRelaySocket
+   */
+  #[DataProvider('providerInvalidRelaySocket')]
+  public function testInvalidRelaySocketKeepsRelayOff(mixed $socket): void {
+    $resolver = $this->createRelayResolver(TRUE, $socket);
+
+    $this->assertFalse($resolver->isRelayMode());
+    $this->assertNotSame(CloudflarePurgeSettings::AUTH_RELAY, $resolver->getAuthMethod());
+    $this->assertFalse($resolver->hasCredentials());
   }
 
 }

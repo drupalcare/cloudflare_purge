@@ -162,6 +162,12 @@ final class CloudflarePurgeForm extends ConfigFormBase {
     $form['#attributes']['class'][] = 'cloudflare-purge-form';
     $form['cloudflare_purge_nav'] = CloudflarePurgeLinks::build($this->getRouteMatch()->getRouteName());
 
+    // Relay mode: the hosting relay holds the zone and token, so there is
+    // nothing to enter here and nothing is missing.
+    if ($this->isRelayMode()) {
+      return $this->buildRelayMessage($form);
+    }
+
     // Check if credentials are overridden in settings.php.
     if ($this->hasSettingsOverride()) {
       return $this->buildOverrideMessage($form);
@@ -418,8 +424,8 @@ final class CloudflarePurgeForm extends ConfigFormBase {
   public function validateForm(array &$form, FormStateInterface $form_state): void {
     parent::validateForm($form, $form_state);
 
-    // Skip validation if settings.php override is in place.
-    if ($this->hasSettingsOverride()) {
+    // Skip validation in relay mode or with a settings.php override.
+    if ($this->isRelayMode() || $this->hasSettingsOverride()) {
       return;
     }
 
@@ -455,6 +461,11 @@ final class CloudflarePurgeForm extends ConfigFormBase {
     $config = $this->config(CloudflarePurgeSettings::NAME);
     $auth_method = $form_state->getValue('auth_method');
     $storage_method = $form_state->getValue('storage_method');
+
+    // Relay mode shows no credential fields, so there is nothing to save.
+    if ($this->isRelayMode()) {
+      return;
+    }
 
     // If settings.php override exists, clean ALL config and return.
     if ($this->hasSettingsOverride()) {
@@ -523,6 +534,42 @@ final class CloudflarePurgeForm extends ConfigFormBase {
     ]);
 
     parent::submitForm($form, $form_state);
+  }
+
+  /**
+   * Checks whether purges go to a hosting relay (no site credentials).
+   *
+   * @return bool
+   *   TRUE in relay mode.
+   */
+  protected function isRelayMode(): bool {
+    return $this->credentialResolver->getAuthMethod() === CloudflarePurgeSettings::AUTH_RELAY;
+  }
+
+  /**
+   * Builds the form in relay mode: a notice and no credential fields.
+   *
+   * @param array $form
+   *   The form array.
+   *
+   * @return array
+   *   The form with the relay notice.
+   */
+  protected function buildRelayMessage(array $form): array {
+    $form['relay_message'] = [
+      '#type' => 'container',
+      '#attributes' => ['class' => ['cfp-locked'], 'role' => 'note'],
+    ];
+
+    $form['relay_message']['content'] = [
+      '#markup' => '<div class="cloudflare-purge-override-message">' .
+      '<p class="cfp-locked__title">' . $this->t('Relay mode') . '</p>' .
+      '<p>' . $this->t('Purges are sent to your hosting provider\'s relay, which holds the Cloudflare zone and token. This site needs no Cloudflare credentials.') . '</p>' .
+      '<p>' . $this->t('Relay mode is set by the hosting provider in <code>settings.php</code> (<code>$settings["cloudflare_purge_relay_socket"]</code>) with the Cloudflare Purge Relay module enabled.') . '</p>' .
+      '</div>',
+    ];
+
+    return $form;
   }
 
   /**

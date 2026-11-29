@@ -18,11 +18,11 @@ interface CredentialResolverInterface {
   /**
    * Gets the effective authentication method (settings.php aware).
    *
-   * Priority: settings.php override → saved config preference → detection from
-   * stored credentials → bearer.
+   * Priority: relay mode → settings.php override → saved config preference →
+   * detection from stored credentials → bearer.
    *
    * @return string
-   *   CloudflarePurgeSettings::AUTH_BEARER or ::AUTH_LEGACY.
+   *   CloudflarePurgeSettings::AUTH_RELAY, ::AUTH_BEARER or ::AUTH_LEGACY.
    */
   public function getAuthMethod(): string;
 
@@ -42,6 +42,10 @@ interface CredentialResolverInterface {
   /**
    * Gets the full resolved credential set.
    *
+   * In relay mode the same keys are returned with no secrets: zone_id and
+   * bearer_token are '', email and authorization are NULL, use_bearer is
+   * FALSE. Credentials never leave the resolver in relay mode.
+   *
    * @return array{use_bearer: bool, zone_id: string, bearer_token: string, email: string|null, authorization: string|null}
    *   The resolved credentials.
    */
@@ -50,8 +54,10 @@ interface CredentialResolverInterface {
   /**
    * Checks whether a complete, usable credential set is configured.
    *
+   * Always TRUE in relay mode, where the relay holds the credentials.
+   *
    * @return bool
-   *   TRUE if credentials are configured, FALSE otherwise.
+   *   TRUE if credentials are configured or relay mode is on, FALSE otherwise.
    */
   public function hasCredentials(): bool;
 

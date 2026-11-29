@@ -532,6 +532,12 @@ final class Purge implements PurgeInterface {
    *   TRUE if valid, FALSE otherwise.
    */
   private function validateCredentials(array $credentials): bool {
+    // In relay mode the site holds no zone ID or token by design; the relay
+    // and the host decide what may be purged.
+    if ($this->credentialResolver->getAuthMethod() === CloudflarePurgeSettings::AUTH_RELAY) {
+      return TRUE;
+    }
+
     if ($credentials['zone_id'] === '') {
       $this->messenger->addError($this->t('Zone ID is required. Please configure your Cloudflare credentials.'));
       $this->logger->error('Cloudflare purge failed: Zone ID is missing.');

@@ -7,6 +7,7 @@
 
 declare(strict_types=1);
 
+use Drupal\cloudflare_purge\CloudflarePurgeSettings;
 use Drupal\Component\Utility\DeprecationHelper;
 use Drupal\Core\Hook\Attribute\LegacyRequirementsHook;
 use Drupal\Core\Extension\Requirement\RequirementSeverity;
@@ -93,6 +94,11 @@ function cloudflare_purge_requirements(string $phase): array {
     $config = \Drupal::config('cloudflare_purge.settings');
     $moduleHandler = \Drupal::moduleHandler();
 
+    // Relay mode: the hosting relay holds the zone and token, so no
+    // credential is missing. One decision, read through the resolver.
+    $resolver = \Drupal::service('cloudflare_purge.credential_resolver');
+    $isRelay = $resolver->getAuthMethod() === CloudflarePurgeSettings::AUTH_RELAY;
+
     // Check if credentials are configured.
     $hasZoneId = FALSE;
     $hasAuth = FALSE;
@@ -151,7 +157,15 @@ function cloudflare_purge_requirements(string $phase): array {
     $configUrl = Url::fromRoute('cloudflare_purge.form');
     $configLink = Link::fromTextAndUrl(t('Configure'), $configUrl)->toString();
 
-    if ($hasZoneId && $hasAuth) {
+    if ($isRelay) {
+      $requirements['cloudflare_purge'] = [
+        'title' => t('Cloudflare Purge'),
+        'value' => t('Relay mode'),
+        'description' => t('Purges are sent to the hosting provider relay, which holds the Cloudflare credentials.'),
+        'severity' => DeprecationHelper::backwardsCompatibleCall(\Drupal::VERSION, '11.2.0', fn() => RequirementSeverity::OK, fn() => REQUIREMENT_OK),
+      ];
+    }
+    elseif ($hasZoneId && $hasAuth) {
       $requirements['cloudflare_purge'] = [
         'title' => t('Cloudflare Purge'),
         'value' => t('Configured (@method)', ['@method' => $storageMethod]),

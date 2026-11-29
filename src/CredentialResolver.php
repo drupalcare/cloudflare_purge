@@ -46,6 +46,11 @@ final class CredentialResolver implements CredentialResolverInterface {
    * {@inheritdoc}
    */
   public function getAuthMethod(): string {
+    // Priority 0: relay mode needs no site credentials at all.
+    if ($this->isRelayMode()) {
+      return CloudflarePurgeSettings::AUTH_RELAY;
+    }
+
     // Priority 1: Check settings.php first.
     $settingsCredentials = Settings::get(self::SETTINGS_OVERRIDE_KEY);
     if (is_array($settingsCredentials)) {
@@ -86,6 +91,33 @@ final class CredentialResolver implements CredentialResolverInterface {
   }
 
   /**
+   * Checks whether purges are handed to a host relay instead of Cloudflare.
+   *
+   * Relay mode is on only when BOTH the relay submodule is enabled AND
+   * settings.php sets the relay socket to an absolute path ("/" first) that
+   * contains no "://". Either half alone leaves the normal credential checks
+   * in force. This is the one place that decision is made; callers outside
+   * this class read it through getAuthMethod() returning
+   * CloudflarePurgeSettings::AUTH_RELAY.
+   *
+   * @return bool
+   *   TRUE if relay mode is on, FALSE otherwise.
+   */
+  public function isRelayMode(): bool {
+    if (!$this->moduleHandler->moduleExists(CloudflarePurgeSettings::RELAY_MODULE)) {
+      return FALSE;
+    }
+
+    // The socket path comes from settings.php only. It must be an absolute
+    // filesystem path; anything carrying a scheme (tcp://, unix://) is refused
+    // so the relay client can never be pointed at a network address.
+    // The rule itself lives in CloudflarePurgeSettings::isValidRelaySocket().
+    return CloudflarePurgeSettings::isValidRelaySocket(
+      Settings::get(CloudflarePurgeSettings::RELAY_SOCKET_SETTING),
+    );
+  }
+
+  /**
    * {@inheritdoc}
    */
   public function getCredential(string $name): ?string {
@@ -119,6 +151,18 @@ final class CredentialResolver implements CredentialResolverInterface {
    * {@inheritdoc}
    */
   public function getCredentials(): array {
+    // In relay mode the relay owns the zone and the token: hand out no secret,
+    // even when settings.php or config also holds one.
+    if ($this->isRelayMode()) {
+      return [
+        'use_bearer' => FALSE,
+        'zone_id' => '',
+        'bearer_token' => '',
+        'email' => NULL,
+        'authorization' => NULL,
+      ];
+    }
+
     $useBearerToken = $this->getAuthMethod() === CloudflarePurgeSettings::AUTH_BEARER;
 
     return [
@@ -134,6 +178,10 @@ final class CredentialResolver implements CredentialResolverInterface {
    * {@inheritdoc}
    */
   public function hasCredentials(): bool {
+    if ($this->isRelayMode()) {
+      return TRUE;
+    }
+
     $credentials = $this->getCredentials();
 
     // Check zone ID.

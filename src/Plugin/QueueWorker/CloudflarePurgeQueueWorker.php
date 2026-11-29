@@ -16,6 +16,7 @@ use Drupal\Core\State\StateInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\cloudflare_purge\Cache\CloudflareCacheTagInvalidator;
 use Drupal\cloudflare_purge\CloudflarePurgeSettings;
+use Drupal\cloudflare_purge\CredentialResolverInterface;
 use Drupal\cloudflare_purge\PurgeInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -71,6 +72,10 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
    *   The config factory.
    * @param \Drupal\Core\State\StateInterface $state
    *   The state service, used to skip items already covered by a full purge.
+   * @param \Drupal\cloudflare_purge\CredentialResolverInterface|null $credentialResolver
+   *   The credential resolver, used to word a refusal for the active auth
+   *   method. Optional so existing direct callers keep working; when omitted
+   *   a refusal is logged as a credentials error.
    */
   public function __construct(
     array $configuration,
@@ -81,6 +86,7 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
     private readonly QueueFactory $queueFactory,
     private readonly ConfigFactoryInterface $configFactory,
     private readonly StateInterface $state,
+    private readonly ?CredentialResolverInterface $credentialResolver = NULL,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }
@@ -103,6 +109,7 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
       $container->get('queue'),
       $container->get('config.factory'),
       $container->get('state'),
+      $container->get('cloudflare_purge.credential_resolver'),
     );
   }
 
@@ -208,8 +215,16 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
         throw new SuspendQueueException('Cloudflare rate limit reached');
       }
 
-      // Don't retry authentication errors.
+      // Don't retry authentication errors. In relay mode the site holds no
+      // Cloudflare credentials: a 403 is the relay refusing the request, so
+      // log its reason word instead of pointing at credentials.
       if ($result->isAuthenticationError()) {
+        if ($this->credentialResolver?->getAuthMethod() === CloudflarePurgeSettings::AUTH_RELAY) {
+          $this->logger->error('Relay refused the purge request: @reason', [
+            '@reason' => CloudflarePurgeSettings::relayRefusalReason($result->getMessage()),
+          ]);
+          return;
+        }
         $this->logger->error('Authentication error while purging cache tags. Check credentials.');
         return;
       }
