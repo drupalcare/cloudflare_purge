@@ -7,14 +7,14 @@ namespace Drupal\cloudflare_purge_relay;
 /**
  * The relay wire protocol: request keys, limits and answer words.
  *
- * The one home of these values in this module. Their source is the DrupalCare
- * edge relay, containers/platform/edge/dc-edge-relay in the DrupalCare host
- * repository: PROTOCOL_V (line 63), MAX_REQUEST_BYTES (64),
- * READ_DEADLINE_SECONDS (65), MAX_ITEMS (66), KINDS (67), KEYS (68),
- * ACCEPTED and BUSY (89-90), and the "refused <reason word>" answer (18).
- * That repository does not ship with this module, so no test can compare the
- * two files; RelayProtocolTest pins the values here instead. A change on the
- * relay side must be copied here by hand and the test updated with it.
+ * The one home of these values in this module. They must match the wire
+ * protocol of the hosting provider's local relay: the protocol version, the
+ * request size and read deadline limits, the item limit, the allowed kinds and
+ * keys, and the accepted, busy and "refused <reason word>" answers. The relay
+ * is a separate program and does not ship with this module, so no test can
+ * compare the two; RelayProtocolTest pins the values here instead. A protocol
+ * change on the relay side must be copied here by hand and the test updated
+ * with it.
  */
 final class RelayProtocol {
 

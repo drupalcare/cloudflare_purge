@@ -10,11 +10,11 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Group;
 
 /**
- * Pins the relay protocol values copied from the DrupalCare edge relay.
+ * Pins the relay protocol values copied from the provider's local relay.
  *
- * The source, containers/platform/edge/dc-edge-relay (lines 18, 63-68,
- * 89-90), lives in another repository, so this test pins the copied values.
- * A failure here means someone changed one side: change both, on purpose.
+ * The relay is a separate program that does not ship with this module, so
+ * this test pins the copied values. A failure here means someone changed one
+ * side: change both, on purpose.
  *
  * @group cloudflare_purge
  */
@@ -41,8 +41,8 @@ class RelayProtocolTest extends UnitTestCase {
    * Every reason word the relay sends passes the client's word check.
    */
   public function testRelayReasonWordsPassTheWordCheck(): void {
-    // Copied from dc-edge-relay parse_request(), the identity checks and
-    // the connection handler (Refused("...") and b"refused ...").
+    // Copied from the relay's request parser, its identity checks and its
+    // connection handler, which send "refused <reason word>" answers.
     $words = [
       'too_big', 'bad_utf8', 'bad_json', 'second_object', 'not_object',
       'unknown_key', 'missing_key', 'bad_version', 'bad_kind', 'bad_items',
