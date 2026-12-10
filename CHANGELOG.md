@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In relay mode a refusal from the relay is logged with its reason word only, never a URL or cache tag, and the queue worker does not retry it. "busy", a socket error and a timeout are retried like any other transient failure.
 - Without the submodule, or without the socket setting, behavior is unchanged: the normal credential checks apply.
 
+### Fixed
+- The purge service is now lazy (proxy class `Drupal\cloudflare_purge\ProxyClass\Purge`). The cache tag invalidator is built early on almost every request, and building the purge service with it pulled the credential resolver, `key.repository` and `entity_type.manager` into that early chain. An unrelated early error could then surface as a `ServiceCircularReferenceException` on `string_translation` and a 500 on every page. The real service is now built only when a purge or a credential check runs. Kernel test `LazyPurgeServiceTest`, written with the fix; it runs at the release gate.
+
 ## [3.1.7] — 2026-11-27
 
 Covers everything since 3.1.6, the last published release.

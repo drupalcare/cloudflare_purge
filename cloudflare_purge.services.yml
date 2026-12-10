@@ -58,8 +58,18 @@ services:
       - '@?key.repository'
 
   # Main purge service with credential resolution and messaging.
+  # Lazy (proxy in src/ProxyClass/Purge.php): the cache tag invalidator below is
+  # built on almost every request, early, through cache_tags.invalidator. Built
+  # eagerly, this service pulled the credential resolver, key.repository and
+  # entity_type.manager into that chain, so any error raised while those were
+  # being built became a ServiceCircularReferenceException (string_translation)
+  # and a 500 on every page. The real service is now built only when a purge or
+  # a credential check actually runs. Regenerate the proxy after changing the
+  # public methods of Purge:
+  #   php core/scripts/generate-proxy-class.php 'Drupal\cloudflare_purge\Purge' "modules/contrib/cloudflare_purge/src"
   cloudflare_purge.purge:
     class: Drupal\cloudflare_purge\Purge
+    lazy: true
     arguments:
       - '@config.factory'
       - '@logger.channel.cloudflare_purge'

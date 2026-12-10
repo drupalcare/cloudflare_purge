@@ -43,9 +43,11 @@ class CacheFlushPurgeWiringTest extends KernelTestBase {
    */
   public function register(ContainerBuilder $container): void {
     parent::register($container);
+    // Not lazy: the module's proxy wraps Purge, not this double.
     $container->getDefinition('cloudflare_purge.purge')
       ->setClass(RecordingPurge::class)
-      ->setArguments([]);
+      ->setArguments([])
+      ->setLazy(FALSE);
   }
 
   /**
