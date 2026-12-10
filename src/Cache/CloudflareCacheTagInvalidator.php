@@ -79,7 +79,7 @@ final class CloudflareCacheTagInvalidator implements CacheTagsInvalidatorInterfa
     // Check if credentials are configured before attempting to purge.
     // This prevents unnecessary error messages when auto-purge is enabled
     // but credentials haven't been set up yet.
-    if (!$this->purgeService->hasCredentials()) {
+    if (!$this->hasUsableCredentials()) {
       return;
     }
 
@@ -136,7 +136,7 @@ final class CloudflareCacheTagInvalidator implements CacheTagsInvalidatorInterfa
       return;
     }
 
-    if (!$this->purgeService->hasCredentials()) {
+    if (!$this->hasUsableCredentials()) {
       return;
     }
 
@@ -145,10 +145,32 @@ final class CloudflareCacheTagInvalidator implements CacheTagsInvalidatorInterfa
     try {
       $this->purgeService->purgeEverything(FALSE);
     }
-    catch (\Exception $e) {
+    catch (\Throwable $e) {
       $this->logger->error('Failed to purge Cloudflare cache on full cache flush: @message', [
         '@message' => $e->getMessage(),
       ]);
+    }
+  }
+
+  /**
+   * Whether the purge service can be used, without ever throwing.
+   *
+   * This runs from cache tag invalidation, which every entity save and
+   * every config save goes through. Building the purge service builds the
+   * credential resolver and, when the Key module is on, key.repository and
+   * the entity type manager. If any of them fails, the failure must stay
+   * here: it is logged, Cloudflare is not purged, and the save that
+   * invalidated the tags still completes.
+   */
+  private function hasUsableCredentials(): bool {
+    try {
+      return $this->purgeService->hasCredentials();
+    }
+    catch (\Throwable $e) {
+      $this->logger->error('Cloudflare purge skipped: the purge service could not be built: @message', [
+        '@message' => $e->getMessage(),
+      ]);
+      return FALSE;
     }
   }
 
@@ -168,7 +190,7 @@ final class CloudflareCacheTagInvalidator implements CacheTagsInvalidatorInterfa
     try {
       $this->pendingTagsStore->add($tags);
     }
-    catch (\Exception $e) {
+    catch (\Throwable $e) {
       $this->logger->error('Failed to queue cache tags for Cloudflare purge: @message', [
         '@message' => $e->getMessage(),
       ]);
@@ -187,7 +209,7 @@ final class CloudflareCacheTagInvalidator implements CacheTagsInvalidatorInterfa
     try {
       $this->purgeService->purgeByTags($tags, FALSE);
     }
-    catch (\Exception $e) {
+    catch (\Throwable $e) {
       $this->logger->error('Failed to purge cache tags: @message', [
         '@message' => $e->getMessage(),
       ]);
