@@ -62,12 +62,14 @@ final class CloudflarePurgeLinks {
         'cloudflare_purge.purge_by_prefix',
         'cloudflare_purge.purge_by_hostname',
         'cloudflare_purge.purge_everything',
-      ]],
+      ],
+      ],
       'monitor' => [$instance->t('Monitor'), [
         'cloudflare_purge.queued_tags',
         'cloudflare_purge.history',
         'cloudflare_purge.limits',
-      ]],
+      ],
+      ],
     ];
     $icons = [
       'cloudflare_purge.form' => 'key',
@@ -146,8 +148,18 @@ final class CloudflarePurgeLinks {
     };
     $chips = [
       ['label' => $instance->t('Credentials: @where', ['@where' => $storage]), 'on' => TRUE],
-      ['label' => $instance->t('Auto-purge: @state', ['@state' => $config->get('auto_purge_enabled') ? $instance->t('On') : $instance->t('Off')]), 'on' => (bool) $config->get('auto_purge_enabled')],
-      ['label' => $instance->t('Queue: @state', ['@state' => $config->get('auto_purge_use_queue') ? $instance->t('On') : $instance->t('Off')]), 'on' => (bool) $config->get('auto_purge_use_queue')],
+      [
+        'label' => $instance->t('Auto-purge: @state', [
+          '@state' => $config->get('auto_purge_enabled') ? $instance->t('On') : $instance->t('Off'),
+        ]),
+        'on' => (bool) $config->get('auto_purge_enabled'),
+      ],
+      [
+        'label' => $instance->t('Queue: @state', [
+          '@state' => $config->get('auto_purge_use_queue') ? $instance->t('On') : $instance->t('Off'),
+        ]),
+        'on' => (bool) $config->get('auto_purge_use_queue'),
+      ],
     ];
     $chip_items = [];
     foreach ($chips as $chip) {
@@ -231,6 +243,5 @@ final class CloudflarePurgeLinks {
       '#weight' => -90,
     ];
   }
-
 
 }

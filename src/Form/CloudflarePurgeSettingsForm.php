@@ -428,7 +428,6 @@ final class CloudflarePurgeSettingsForm extends ConfigFormBase {
     return $options;
   }
 
-
   /**
    * Builds a details title: name, one-line hint and an on/off state chip.
    *
