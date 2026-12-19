@@ -20,7 +20,7 @@ use Drupal\Core\Hook\Attribute\Hook;
  *
  * WHY IT DELEGATES INSTEAD OF MOVING THE BODY. The legacy function is ~130
  * lines of credential, zone and queue checks. Copying it here would create a
- * second copy to drift, and rewriting it would risk changing behaviour in code
+ * second copy to drift, and rewriting it would risk changing behavior in code
  * this change has no reason to touch. Core stops CALLING the function; it does
  * not stop this module calling it. One copy of the logic, reached two ways.
  *

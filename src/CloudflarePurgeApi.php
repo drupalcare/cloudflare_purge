@@ -226,7 +226,7 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
       return new CloudflarePurgeResult(
         success: FALSE,
         statusCode: 0,
-        message: 'Connection to Cloudflare API failed. Please check your network connection.',
+        message: 'Connection to Cloudflare API failed. Check your network connection.',
       );
     }
     catch (RequestException $e) {

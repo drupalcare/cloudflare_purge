@@ -4,6 +4,7 @@ alaahaddad
 amun
 amunet
 anhur
+autorun
 cfpa
 cfph
 cfpp
@@ -11,8 +12,12 @@ cfpt
 cfpu
 creds
 dedup
+drupalcare
 haddad
+hostnames
+inlines
 lockr
+mysite
 purgeable
 reinvalidated
 retriable
@@ -30,6 +35,3 @@ vvjp
 vvjr
 vvjs
 vvjt
-hostnames
-inlines
-mysite

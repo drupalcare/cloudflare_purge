@@ -95,7 +95,7 @@ final class CloudflarePurgeEverything extends ConfirmFormBase {
 
     // Check if credentials are configured.
     if (!$this->purgeService->hasCredentials()) {
-      $this->messenger()->addWarning($this->t('Cloudflare credentials are not configured. Please <a href=":url">configure your credentials</a> first.', [
+      $this->messenger()->addWarning($this->t('Cloudflare credentials are not configured. <a href=":url">Configure your credentials</a> first.', [
         ':url' => Url::fromRoute('cloudflare_purge.form')->toString(),
       ]));
       $form['actions']['submit']['#disabled'] = TRUE;

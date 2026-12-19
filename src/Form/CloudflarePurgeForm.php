@@ -176,7 +176,7 @@ final class CloudflarePurgeForm extends ConfigFormBase {
     // Check for incomplete settings.php override.
     if ($this->hasIncompleteSettingsOverride()) {
       $this->messenger()->addWarning($this->t(
-        'Incomplete credentials detected in <code>settings.php</code>. You have partial configuration in <code>$settings["cloudflare_purge_credentials"]</code> but not a complete set. Please either:<ul><li>Add missing credentials to settings.php (zone_id + bearer_token OR zone_id + email + authorization)</li><li>Remove the partial configuration from settings.php and use this form instead</li></ul>Current form values will be used until settings.php contains a complete set.'
+        'Incomplete credentials detected in <code>settings.php</code>. You have partial configuration in <code>$settings["cloudflare_purge_credentials"]</code> but not a complete set. Either:<ul><li>Add missing credentials to settings.php (zone_id + bearer_token OR zone_id + email + authorization)</li><li>Remove the partial configuration from settings.php and use this form instead</li></ul>Current form values will be used until settings.php contains a complete set.'
       ));
     }
 

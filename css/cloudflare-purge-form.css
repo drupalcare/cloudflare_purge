@@ -1,12 +1,13 @@
 /**
- * Cloudflare Purge forms. Layout is forced here; colours come from the admin
+ * Cloudflare Purge forms. Layout is forced here; colors come from the admin
  * theme (inherit / currentColor). Brand orange appears only as a thin border
- * or an icon colour.
+ * or an icon color.
  */
 .cloudflare-purge-form {
   --cfp-brand: #f38020;
-  --cfp-line: color-mix(in srgb, currentColor 18%, transparent);
+  --cfp-line: color-mix(in sRGB, currentColor 18%, transparent);
   --cfp-radius: 0.5rem;
+
   box-sizing: border-box;
   max-inline-size: 72rem;
   container: cfp / inline-size;
@@ -108,22 +109,22 @@
 }
 
 .cloudflare-purge-form .form-radios :is(.form-type-radio, .form-type--radio) > input {
-  flex: none;
   position: static;
-  inset: auto;
   float: none;
+  flex: none;
   margin: 0;
   transform: none;
+  inset: auto;
 }
 
-/* Inputs: width and mono secrets only; colours stay the theme's. */
+/* Inputs: width and mono secrets only; colors stay the theme's. */
 .cloudflare-purge-form :is(input[type="text"], input[type="number"], textarea, select) {
   inline-size: 100%;
   max-inline-size: none;
 }
 
 .cloudflare-purge-form :is(input[name="zone_id"], input[name="bearer_token"], input[name="authorization"], input[name="email"], textarea) {
-  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .cloudflare-purge-form .cfp-section--zone .form-item {
@@ -139,7 +140,7 @@
 .cloudflare-purge-form code {
   padding: 0 0.25rem;
   border-radius: 0.25rem;
-  background: color-mix(in srgb, currentColor 8%, transparent);
+  background: color-mix(in sRGB, currentColor 8%, transparent);
 }
 
 .cloudflare-purge-form pre {
@@ -162,12 +163,12 @@
 }
 
 .cloudflare-purge-form .cfp-callout::before {
-  content: "";
   flex: none;
+  margin-block-start: 0.125rem;
+  content: "";
+  background-color: var(--cfp-brand);
   inline-size: 1.125rem;
   block-size: 1.125rem;
-  margin-block-start: 0.125rem;
-  background-color: var(--cfp-brand);
   mask: url("../images/icons/info.svg") center / contain no-repeat;
 }
 
@@ -219,8 +220,8 @@
 }
 
 .cloudflare-purge-form .cfp-head__hint {
-  font-size: 0.8125rem;
   opacity: 0.75;
+  font-size: 0.8125rem;
 }
 
 .cloudflare-purge-form .cfp-chip {
@@ -254,7 +255,7 @@
 .cloudflare-purge-form .cfp-meter__seg {
   block-size: 0.5rem;
   border-radius: 2px;
-  background: color-mix(in srgb, currentColor 15%, transparent);
+  background: color-mix(in sRGB, currentColor 15%, transparent);
 }
 
 .cloudflare-purge-form .cfp-meter__seg.is-on {
@@ -278,7 +279,7 @@
   inline-size: 100%;
 }
 
-/* History badges: neutral text, colour only as a thin border. */
+/* History badges: neutral text, color only as a thin border. */
 .cloudflare-purge-history table {
   inline-size: 100%;
 }
@@ -286,11 +287,11 @@
 .cloudflare-purge-history .purge-type {
   display: inline-block;
   padding: 0.0625rem 0.5rem;
+  color: inherit;
   border: 1px solid var(--cfp-line, currentColor);
   border-inline-start: 3px solid var(--cfp-brand, currentColor);
   border-radius: 0.25rem;
   background: none;
-  color: inherit;
   font-size: 0.8125rem;
 }
 

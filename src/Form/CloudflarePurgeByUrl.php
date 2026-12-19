@@ -111,7 +111,7 @@ final class CloudflarePurgeByUrl extends FormBase {
 
     // Disable form if credentials are not configured.
     if (!$this->purgeService->hasCredentials()) {
-      $this->messenger()->addWarning($this->t('Cloudflare credentials are not configured. Please <a href=":url">configure your credentials</a> first.', [
+      $this->messenger()->addWarning($this->t('Cloudflare credentials are not configured. <a href=":url">Configure your credentials</a> first.', [
         ':url' => Url::fromRoute('cloudflare_purge.form')->toString(),
       ]));
       $form['actions']['submit']['#disabled'] = TRUE;
@@ -134,7 +134,7 @@ final class CloudflarePurgeByUrl extends FormBase {
     $urls = $this->parseUrls($rawInput);
 
     if ($urls === []) {
-      $form_state->setErrorByName('urls', $this->t('Please enter at least one valid URL.'));
+      $form_state->setErrorByName('urls', $this->t('Enter at least one valid URL.'));
       return;
     }
 
@@ -176,7 +176,7 @@ final class CloudflarePurgeByUrl extends FormBase {
       $this->getLogger('cloudflare_purge')->error('Exception during URL purge: @message', [
         '@message' => $e->getMessage(),
       ]);
-      $this->messenger()->addError($this->t('An unexpected error occurred while purging URLs. Please check the logs for details.'));
+      $this->messenger()->addError($this->t('An unexpected error occurred while purging URLs. Check the logs for details.'));
     }
   }
 

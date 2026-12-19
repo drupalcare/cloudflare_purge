@@ -118,7 +118,7 @@ final class CloudflarePurgeByTag extends FormBase {
 
     // Disable form if credentials are not configured.
     if (!$this->purgeService->hasCredentials()) {
-      $this->messenger()->addWarning($this->t('Cloudflare credentials are not configured. Please <a href=":url">configure your credentials</a> first.', [
+      $this->messenger()->addWarning($this->t('Cloudflare credentials are not configured. <a href=":url">Configure your credentials</a> first.', [
         ':url' => Url::fromRoute('cloudflare_purge.form')->toString(),
       ]));
       $form['actions']['submit']['#disabled'] = TRUE;
@@ -141,7 +141,7 @@ final class CloudflarePurgeByTag extends FormBase {
     $tags = $this->parseTags($rawInput);
 
     if ($tags === []) {
-      $form_state->setErrorByName('tags', $this->t('Please enter at least one cache tag.'));
+      $form_state->setErrorByName('tags', $this->t('Enter at least one cache tag.'));
       return;
     }
 
@@ -187,7 +187,7 @@ final class CloudflarePurgeByTag extends FormBase {
       $this->getLogger('cloudflare_purge')->error('Exception during tag purge: @message', [
         '@message' => $e->getMessage(),
       ]);
-      $this->messenger()->addError($this->t('An unexpected error occurred while purging cache tags. Please check the logs for details.'));
+      $this->messenger()->addError($this->t('An unexpected error occurred while purging cache tags. Check the logs for details.'));
     }
   }
 

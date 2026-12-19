@@ -539,7 +539,7 @@ final class Purge implements PurgeInterface {
     }
 
     if ($credentials['zone_id'] === '') {
-      $this->messenger->addError($this->t('Zone ID is required. Please configure your Cloudflare credentials.'));
+      $this->messenger->addError($this->t('Zone ID is required. Configure your Cloudflare credentials.'));
       $this->logger->error('Cloudflare purge failed: Zone ID is missing.');
       return FALSE;
     }
@@ -555,7 +555,7 @@ final class Purge implements PurgeInterface {
 
     if ($credentials['use_bearer']) {
       if ($credentials['bearer_token'] === '') {
-        $this->messenger->addError($this->t('Bearer Token is required. Please configure your Cloudflare credentials.'));
+        $this->messenger->addError($this->t('Bearer Token is required. Configure your Cloudflare credentials.'));
         $this->logger->error('Cloudflare purge failed: Bearer Token is missing.');
         return FALSE;
       }
@@ -563,7 +563,7 @@ final class Purge implements PurgeInterface {
     else {
       if ($credentials['email'] === NULL || $credentials['email'] === '' ||
           $credentials['authorization'] === NULL || $credentials['authorization'] === '') {
-        $this->messenger->addError($this->t('Email and API Key are required. Please configure your Cloudflare credentials.'));
+        $this->messenger->addError($this->t('Email and API Key are required. Configure your Cloudflare credentials.'));
         $this->logger->error('Cloudflare purge failed: Email or API Key is missing.');
         return FALSE;
       }
@@ -598,10 +598,10 @@ final class Purge implements PurgeInterface {
     else {
       // Provide specific error messages for common issues.
       if ($result->isRateLimited()) {
-        $this->messenger->addError($this->t('Cloudflare rate limit exceeded. Please wait a moment and try again.'));
+        $this->messenger->addError($this->t('Cloudflare rate limit exceeded. Wait a moment and try again.'));
       }
       elseif ($result->isAuthenticationError()) {
-        $this->messenger->addError($this->t('Cloudflare authentication failed. Please check your API credentials.'));
+        $this->messenger->addError($this->t('Cloudflare authentication failed. Check your API credentials.'));
       }
       else {
         $this->messenger->addError($this->t('Cloudflare purge failed: @message', [
@@ -716,7 +716,7 @@ final class Purge implements PurgeInterface {
       ]);
 
       if ($showMessage) {
-        $this->messenger->addError($this->t('Cloudflare rate limit exceeded. Please wait a moment and try again (max @max requests/minute).', [
+        $this->messenger->addError($this->t('Cloudflare rate limit exceeded. Wait a moment and try again (max @max requests/minute).', [
           '@max' => $maxPerMinute,
         ]));
       }

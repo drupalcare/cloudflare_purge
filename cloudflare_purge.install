@@ -243,7 +243,7 @@ function cloudflare_purge_install(): void {
       }
     }
 
-    \Drupal::messenger()->addStatus(t('Cloudflare Purge has been installed. Please <a href=":url">configure your credentials</a>.', [
+    \Drupal::messenger()->addStatus(t('Cloudflare Purge has been installed. <a href=":url">Configure your credentials</a>.', [
       ':url' => '/admin/config/cloudflare-purge/credentials',
     ]));
   }
