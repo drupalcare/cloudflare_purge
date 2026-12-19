@@ -564,7 +564,7 @@ final class CloudflarePurgeForm extends ConfigFormBase {
     $form['relay_message']['content'] = [
       '#markup' => '<div class="cloudflare-purge-override-message">' .
       '<p class="cfp-locked__title">' . $this->t('Relay mode') . '</p>' .
-      '<p>' . $this->t('Purges are sent to your hosting provider\'s relay, which holds the Cloudflare zone and token. This site needs no Cloudflare credentials.') . '</p>' .
+      '<p>' . $this->t("Purges are sent to your hosting provider's relay, which holds the Cloudflare zone and token. This site needs no Cloudflare credentials.") . '</p>' .
       '<p>' . $this->t('Relay mode is set by the hosting provider in <code>settings.php</code> (<code>$settings["cloudflare_purge_relay_socket"]</code>) with the Cloudflare Purge Relay module enabled.') . '</p>' .
       '</div>',
     ];

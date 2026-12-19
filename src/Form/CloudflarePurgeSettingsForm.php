@@ -243,7 +243,7 @@ final class CloudflarePurgeSettingsForm extends ConfigFormBase {
     $form['rate_limit'] = [
       '#type' => 'details',
       '#attributes' => ['class' => ['cfp-section']],
-      '#title' => $this->detailsTitle($this->t('Rate Limiting'), $this->t('Stay inside Cloudflare\'s API limits'), 'rate_limit_enabled'),
+      '#title' => $this->detailsTitle($this->t('Rate Limiting'), $this->t("Stay inside Cloudflare's API limits"), 'rate_limit_enabled'),
       '#open' => FALSE,
     ];
 
