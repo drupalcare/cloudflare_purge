@@ -112,11 +112,12 @@ final class CloudflarePurgeSettings {
    *
    * @return string
    *   The reason word when the message is exactly the prefix followed by
-   *   lowercase letters and underscores; "unknown" otherwise. Nothing else
-   *   from the message is returned, so no URL or cache tag can reach a log.
+   *   lowercase letters, digits and underscores; "unknown" otherwise. Nothing
+   *   else from the message is returned, so no URL or cache tag can reach a
+   *   log.
    */
   public static function relayRefusalReason(string $message): string {
-    $pattern = '/^' . preg_quote(self::RELAY_REFUSAL_PREFIX, '/') . '([a-z_]+)$/D';
+    $pattern = '/^' . preg_quote(self::RELAY_REFUSAL_PREFIX, '/') . '([a-z0-9_]+)$/D';
     return preg_match($pattern, $message, $matches) === 1 ? $matches[1] : 'unknown';
   }
 

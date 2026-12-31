@@ -7,18 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.8] — 2026-12-31
+
+Covers everything since 3.1.7, the last published release.
+
 ### Added
 - **Relay mode for hosting providers**, and the new **Cloudflare Purge Relay** submodule (`cloudflare_purge_relay`) that provides it. A hosting provider can keep the Cloudflare zone ID and token itself and run a small relay next to each site. When the submodule is enabled and `settings.php` sets `$settings['cloudflare_purge_relay_socket']` to an absolute socket path, every purge is handed to that relay over a local Unix socket and the site holds no Cloudflare credentials. The relay receives one JSON request (`v`, `kind`, `items`) per purge: at most 100 items and 16384 bytes, a 2 second deadline, and never an authentication header. A relative path, an empty value or any value containing `://` keeps relay mode off.
 - The settings form, the status report and the install requirements show "Relay mode" instead of a missing-credentials warning.
 - `CredentialResolver::isRelayMode()` and the authentication method `relay`. `CredentialResolverInterface` gained no method, so existing implementations keep working.
-- Unit and kernel tests for the relay client, the wire protocol, the credential resolver and the queue worker in relay mode. Written with the feature; they run at the release gate.
+- Unit and kernel tests for the relay client, the wire protocol, the credential resolver and the queue worker in relay mode.
 
 ### Changed
 - In relay mode a refusal from the relay is logged with its reason word only, never a URL or cache tag, and the queue worker does not retry it. "busy", a socket error and a timeout are retried like any other transient failure.
 - Without the submodule, or without the socket setting, behavior is unchanged: the normal credential checks apply.
 
 ### Fixed
-- The purge service is now lazy (proxy class `Drupal\cloudflare_purge\ProxyClass\Purge`). The cache tag invalidator is built early on almost every request, and building the purge service with it pulled the credential resolver, `key.repository` and `entity_type.manager` into that early chain. An unrelated early error could then surface as a `ServiceCircularReferenceException` on `string_translation` and a 500 on every page. The real service is now built only when a purge or a credential check runs. Kernel test `LazyPurgeServiceTest`, written with the fix; it runs at the release gate.
+- The purge service is now lazy (proxy class `Drupal\cloudflare_purge\ProxyClass\Purge`). The cache tag invalidator is built early on almost every request, and building the purge service with it pulled the credential resolver, `key.repository` and `entity_type.manager` into that early chain. An unrelated early error could then surface as a `ServiceCircularReferenceException` on `string_translation` and a 500 on every page. The real service is now built only when a purge or a credential check runs.
+- With automatic purging on, a purge setup that cannot be built no longer makes a content or configuration save fail. The error is logged and the purge is skipped.
 
 ## [3.1.7] — 2026-11-27
 

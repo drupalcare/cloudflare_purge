@@ -293,6 +293,8 @@ final class PurgeRelayCredentialsTest extends UnitTestCase {
 
   /**
    * Interface reports bearer or legacy: an empty zone is refused.
+   *
+   * @dataProvider nonRelayMethods
    */
   #[DataProvider('nonRelayMethods')]
   public function testStubResolverNonRelayRefusesMissingZone(string $authMethod): void {

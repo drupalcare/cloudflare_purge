@@ -255,7 +255,7 @@ final class RelayPurgeApi implements CloudflarePurgeApiInterface {
    * Builds a failed result the queue worker does not retry.
    *
    * @param string $word
-   *   The reason word (lowercase letters and underscores).
+   *   The reason word (lowercase letters, digits and underscores).
    *
    * @return \Drupal\cloudflare_purge\CloudflarePurgeResult
    *   The result.
@@ -269,7 +269,7 @@ final class RelayPurgeApi implements CloudflarePurgeApiInterface {
    * Builds a failed result the queue worker retries.
    *
    * @param string $word
-   *   The reason word (lowercase letters and underscores).
+   *   The reason word (lowercase letters, digits and underscores).
    *
    * @return \Drupal\cloudflare_purge\CloudflarePurgeResult
    *   The result.

@@ -43,6 +43,7 @@ class RelayRefusalMessageTest extends TestCase {
       'too_big' => ['too_big'],
       'encode_error' => ['encode_error'],
       'bad_item' => ['bad_item'],
+      'bad_utf8' => ['bad_utf8'],
     ];
   }
 

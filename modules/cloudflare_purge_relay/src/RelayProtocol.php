@@ -81,7 +81,7 @@ final class RelayProtocol {
   /**
    * A reason word as this client accepts it before logging it.
    */
-  public const REASON_PATTERN = '/^[a-z_]{1,64}$/';
+  public const REASON_PATTERN = '/^[a-z0-9_]{1,64}$/';
 
   /**
    * The longest answer this client reads, in bytes.
