@@ -29,6 +29,10 @@ final class CloudflarePurgeResult {
    *   Number of items actually purged, after sanitization/de-duplication, when
    *   known. NULL when not applicable (e.g. purge-everything, or a result
    *   produced directly by the low-level API client).
+   * @param array<int, string>|null $retryItems
+   *   The items that were not purged for a reason that can pass, so sending
+   *   them again can help. An empty array means that trying again cannot help.
+   *   NULL when the status code decides, for all items together.
    */
   public function __construct(
     private readonly bool $success,
@@ -36,6 +40,7 @@ final class CloudflarePurgeResult {
     private readonly string $message,
     private readonly ?array $data = NULL,
     private readonly ?int $purgedCount = NULL,
+    private readonly ?array $retryItems = NULL,
   ) {}
 
   /**
@@ -77,6 +82,35 @@ final class CloudflarePurgeResult {
    */
   public function getPurgedCount(): ?int {
     return $this->purgedCount;
+  }
+
+  /**
+   * Gets the items that are worth sending again, when known.
+   *
+   * @return array<int, string>|null
+   *   The items, or NULL when the result covers all items together.
+   */
+  public function getRetryItems(): ?array {
+    return $this->retryItems;
+  }
+
+  /**
+   * Checks if the purge failed for a reason that can pass.
+   *
+   * That is a connection error or a timeout (status code 0), a server error,
+   * or a rate limit.
+   *
+   * @return bool
+   *   TRUE if sending the same items later can work, FALSE otherwise.
+   */
+  public function isTemporaryFailure(): bool {
+    if ($this->success) {
+      return FALSE;
+    }
+    if ($this->retryItems !== NULL) {
+      return $this->retryItems !== [];
+    }
+    return $this->statusCode === 0 || $this->statusCode >= 500 || $this->isRateLimited();
   }
 
   /**

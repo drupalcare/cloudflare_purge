@@ -57,11 +57,30 @@ final class QueueBacklogAdvisorTest extends UnitTestCase {
   }
 
   /**
-   * Queueing disabled: no warnings regardless of backlog size.
+   * Queueing disabled and nothing waiting: no warning.
    */
   public function testNoWarningsWhenQueueingDisabled(): void {
-    $advisor = $this->buildAdvisor(['auto_purge_use_queue' => FALSE], 5000, 100);
-    $this->assertSame([], $advisor->getWarnings());
+    foreach ([TRUE, FALSE] as $rateLimit) {
+      $advisor = $this->buildAdvisor([
+        'auto_purge_use_queue' => FALSE,
+        'rate_limit_enabled' => $rateLimit,
+        'rate_limit_per_minute' => 10,
+      ], 0, 0);
+      $this->assertSame([], $advisor->getWarnings());
+    }
+  }
+
+  /**
+   * Queueing disabled: tags that could not be purged at once are counted too.
+   *
+   * The settings form hides the age limit in this case, so the warning does
+   * not point to it.
+   */
+  public function testWaitingTagsWarnWhenQueueingDisabled(): void {
+    $warnings = $this->buildAdvisor(['auto_purge_use_queue' => FALSE], 5, 11)->getWarnings();
+    $this->assertCount(1, $warnings);
+    $this->assertStringContainsString('1105', (string) $warnings[0]);
+    $this->assertStringNotContainsString('Discard queued items', (string) $warnings[0]);
   }
 
   /**

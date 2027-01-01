@@ -127,6 +127,27 @@ class CredentialResolverTest extends UnitTestCase {
   }
 
   /**
+   * White space around the stored values is ignored.
+   */
+  public function testCredentialsAreTrimmed(): void {
+    $values = [
+      'zone_id' => " made-up-zone\n",
+      'bearer_token' => "made-up-token\r\n",
+      'email' => "\tmade-up@example.com ",
+      'authorization' => "made-up-key\n",
+    ];
+    foreach (['settings.php' => [[], $values], 'configuration' => [$values, NULL]] as $source => $arguments) {
+      $resolver = $this->createResolver(...$arguments);
+      foreach ($values as $name => $value) {
+        $this->assertSame(trim($value), $resolver->getCredential($name), "$name from $source");
+      }
+    }
+    $credentials = $this->createResolver(['bearer_token' => "made-up-token\n"])->getCredentials();
+    $this->assertSame('made-up-token', $credentials['bearer_token']);
+    $this->assertFalse($this->createResolver([], ['zone_id' => 'made-up-zone', 'bearer_token' => "\n"])->hasCredentials());
+  }
+
+  /**
    * Tests getCredentials() assembles a bearer credential set.
    */
   public function testGetCredentialsBearer(): void {

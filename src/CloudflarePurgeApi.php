@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Drupal\cloudflare_purge;
 
 use Drupal\Core\Logger\LoggerChannelInterface;
-use Drupal\Core\Utility\Error;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\GuzzleException;
@@ -84,7 +83,11 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
   ) {}
 
   /**
-   * Builds authentication headers based on method.
+   * Builds authentication headers and empties the credential arguments.
+   *
+   * An error trace shows the current arguments of every active method, and PHP
+   * 8.1 does not know the SensitiveParameter attribute. The references matter:
+   * OPcache removes a plain assignment that nothing reads.
    *
    * @param bool $useBearerToken
    *   Whether to use bearer token authentication.
@@ -95,14 +98,18 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
    * @param string|null $email
    *   The email (if using legacy auth).
    *
+   * @param-out string $bearerToken
+   * @param-out null $authorization
+   * @param-out null $email
+   *
    * @return array<string, string>
    *   The authentication headers.
    */
   private function buildAuthHeaders(
     bool $useBearerToken,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string &$bearerToken,
+    #[\SensitiveParameter] ?string &$authorization,
+    #[\SensitiveParameter] ?string &$email,
   ): array {
     $headers = [
       'Content-Type' => 'application/json',
@@ -117,6 +124,8 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
       $headers['X-Auth-Key'] = $authorization ?? '';
     }
 
+    $bearerToken = '';
+    $authorization = $email = NULL;
     return $headers;
   }
 
@@ -154,13 +163,12 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
   ): CloudflarePurgeResult {
     // Validate zone ID format.
     if (!$this->isValidZoneId($zoneId)) {
-      $this->logger->error('Invalid Cloudflare Zone ID format: @zone_id', [
-        '@zone_id' => $zoneId,
-      ]);
+      $this->log('error', 'Cloudflare purge failed: the Zone ID must be a 32-character hexadecimal string.');
       return new CloudflarePurgeResult(
         success: FALSE,
         statusCode: 0,
         message: 'Invalid Zone ID format. Zone ID should be a 32-character hexadecimal string.',
+        retryItems: [],
       );
     }
 
@@ -170,6 +178,7 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
         success: FALSE,
         statusCode: 0,
         message: 'Empty payload provided.',
+        retryItems: [],
       );
     }
 
@@ -181,13 +190,12 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
         'json' => $payload,
         'timeout' => self::REQUEST_TIMEOUT,
         'connect_timeout' => 10,
+        // The debug output of the client has the request headers.
+        'debug' => FALSE,
       ]);
 
       $code = $response->getStatusCode();
-      $body = (string) $response->getBody();
-
-      // Safely decode JSON response.
-      $data = $this->safeJsonDecode($body);
+      $data = $this->responseData($response, $headers);
 
       if ($code === 200 && ($data['success'] ?? FALSE) === TRUE) {
         // Successful purges are logged (privacy-safely, and gated by the
@@ -206,7 +214,7 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
       // Handle API-level errors.
       $errorMessage = $this->extractErrorMessage($data);
 
-      $this->logger->warning('Cloudflare API returned error. Status: @code, Message: @message', [
+      $this->log('warning', 'Cloudflare API returned error. Status: @code, Message: @message', [
         '@code' => $code,
         '@message' => $errorMessage,
       ]);
@@ -218,38 +226,27 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
         data: $data,
       );
     }
-    catch (ConnectException $e) {
-      $this->logger->error('Cloudflare API connection failed: @message', [
-        '@message' => $e->getMessage(),
-      ]);
-
-      return new CloudflarePurgeResult(
-        success: FALSE,
-        statusCode: 0,
-        message: 'Connection to Cloudflare API failed. Check your network connection.',
-      );
+    catch (\InvalidArgumentException $e) {
+      // Sending the same request later does not help, so this is not an outage.
+      return $this->failedResult($e, 'The request to Cloudflare could not be built. Check the credentials and the items for characters that are not allowed.', []);
     }
-    catch (RequestException $e) {
-      Error::logException($this->logger, $e);
-
-      $statusCode = 0;
-      $errorMessage = $e->getMessage();
-      $data = NULL;
-
-      $response = $this->responseFromException($e);
-      if ($response !== NULL) {
-        $statusCode = $response->getStatusCode();
-        $body = (string) $response->getBody();
-        $data = $this->safeJsonDecode($body);
-        $errorMessage = $this->extractErrorMessage($data) ?: $errorMessage;
-
-        // Truncate the raw body: Cloudflare error responses can echo back the
-        // offending input (e.g. a URL/prefix) and may be large.
-        $this->logger->error('Cloudflare API error. Status: @status, Body: @body', [
-          '@status' => $statusCode,
-          '@body' => mb_strimwidth($body, 0, 1024, '…'),
-        ]);
+    catch (ConnectException $e) {
+      return $this->failedResult($e, 'Connection to Cloudflare API failed. Check your network connection.');
+    }
+    catch (GuzzleException $e) {
+      $response = $e instanceof RequestException ? $this->responseFromException($e) : NULL;
+      if ($response === NULL) {
+        return $this->failedResult($e, 'The request to the Cloudflare API failed.');
       }
+
+      $statusCode = $response->getStatusCode();
+      $data = $this->responseData($response, $headers);
+      $errorMessage = $this->extractErrorMessage($data);
+
+      $this->log('error', 'Cloudflare API error. Status: @status, Message: @message', [
+        '@status' => $statusCode,
+        '@message' => $errorMessage,
+      ]);
 
       return new CloudflarePurgeResult(
         success: FALSE,
@@ -258,15 +255,156 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
         data: $data,
       );
     }
-    catch (GuzzleException $e) {
-      Error::logException($this->logger, $e);
-
-      return new CloudflarePurgeResult(
-        success: FALSE,
-        statusCode: 0,
-        message: 'HTTP request failed: ' . $e->getMessage(),
-      );
+    catch (\Throwable $e) {
+      // Other modules can add their own code to the HTTP client.
+      return $this->failedResult($e, 'The request to Cloudflare stopped with an unexpected error. See the log for its type.', []);
     }
+  }
+
+  /**
+   * Logs an exception of the HTTP client and returns a failed result.
+   *
+   * The log entry has a fixed sentence, the type of the error and its place in
+   * the code.
+   *
+   * @param \Throwable $e
+   *   The exception.
+   * @param string $message
+   *   A fixed sentence for the log and the result.
+   * @param array<int, string>|null $retryItems
+   *   An empty array when the same request cannot work later, NULL otherwise.
+   *
+   * @return \Drupal\cloudflare_purge\CloudflarePurgeResult
+   *   The failed result.
+   */
+  private function failedResult(\Throwable $e, string $message, ?array $retryItems = NULL): CloudflarePurgeResult {
+    $type = (new \ReflectionClass($e))->getShortName();
+    // The number tells a DNS problem from a timeout.
+    if (preg_match('/^cURL error \d+/', $e->getMessage(), $matches) === 1) {
+      $type .= ', ' . $matches[0];
+    }
+    $this->log('error', '@message (@type in @file, line @line)', [
+      '@message' => $message,
+      '@type' => $type,
+      '@file' => basename($e->getFile()),
+      '@line' => $e->getLine(),
+    ]);
+
+    return new CloudflarePurgeResult(
+      success: FALSE,
+      statusCode: 0,
+      message: $message,
+      retryItems: $retryItems,
+    );
+  }
+
+  /**
+   * Writes a log entry.
+   *
+   * A log backend that is not available does not change the purge result.
+   *
+   * @param string $level
+   *   The level, "error" or "warning".
+   * @param string $message
+   *   The message.
+   * @param array<string, mixed> $context
+   *   The placeholders of the message.
+   */
+  private function log(string $level, string $message, array $context = []): void {
+    try {
+      $level === 'warning' ? $this->logger->warning($message, $context) : $this->logger->error($message, $context);
+    }
+    catch (\Throwable) {
+      // The result still tells the caller what happened.
+    }
+  }
+
+  /**
+   * Returns the decoded body of a response, without the request's credentials.
+   *
+   * @param \Psr\Http\Message\ResponseInterface $response
+   *   The response.
+   * @param array<string, string> $headers
+   *   The request headers.
+   *
+   * @return array<string, mixed>|null
+   *   The decoded body, or NULL when it cannot be read or is not JSON.
+   */
+  private function responseData(ResponseInterface $response, array $headers): ?array {
+    try {
+      $data = $this->safeJsonDecode((string) $response->getBody());
+    }
+    catch (\RuntimeException) {
+      return NULL;
+    }
+    if ($data === NULL) {
+      return NULL;
+    }
+    $values = [];
+    foreach (['Authorization', 'X-Auth-Key', 'X-Auth-Email'] as $name) {
+      $values[] = preg_replace('/^Bearer /', '', $headers[$name] ?? '');
+    }
+    return $this->withoutValues($data, array_filter($values));
+  }
+
+  /**
+   * Replaces some values in decoded data.
+   *
+   * @param array<int|string, mixed> $data
+   *   The decoded data.
+   * @param array<int, string> $values
+   *   The values to replace.
+   *
+   * @return array<int|string, mixed>
+   *   The data, with "[removed]" instead of the values.
+   */
+  private function withoutValues(array $data, array $values): array {
+    $result = [];
+    foreach ($data as $key => $item) {
+      $key = is_string($key) ? $this->replaceValues($key, $values) : $key;
+      $result[$key] = match (TRUE) {
+        is_array($item) => $this->withoutValues($item, $values),
+        is_string($item) => $this->replaceValues($item, $values),
+        default => $item,
+      };
+    }
+    return $result;
+  }
+
+  /**
+   * Replaces some values in a text.
+   *
+   * @param string $text
+   *   The text.
+   * @param array<int, string> $values
+   *   The values to replace.
+   *
+   * @return string
+   *   The text. "[removed]" alone when it has a value in an escaped form.
+   */
+  private function replaceValues(string $text, array $values): string {
+    $text = str_ireplace($values, '[removed]', $text);
+    $plain = $this->unescape($text);
+    foreach ($values as $value) {
+      if (stripos($plain, $this->unescape($value)) !== FALSE) {
+        return '[removed]';
+      }
+    }
+    return $text;
+  }
+
+  /**
+   * Resolves JSON, URL and HTML escapes in a text, to compare it.
+   *
+   * @param string $text
+   *   The text.
+   *
+   * @return string
+   *   The text without escapes.
+   */
+  private function unescape(#[\SensitiveParameter] string $text): string {
+    $text = (string) preg_replace_callback('/\\\\u00([0-9a-f]{2})/i', static fn(array $match): string => chr((int) hexdec($match[1])), $text);
+    return html_entity_decode(rawurldecode(str_replace('\\', '', $text)), ENT_QUOTES | ENT_HTML5);
   }
 
   /**
@@ -346,16 +484,16 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
    */
   private function extractErrorMessage(?array $data): string {
     if ($data === NULL) {
-      return 'Unknown error (empty response)';
+      return 'Unknown error (the answer is empty or not JSON)';
     }
 
     // Check for errors array.
     if (!empty($data['errors']) && is_array($data['errors'])) {
       $firstError = reset($data['errors']);
-      if (is_array($firstError) && isset($firstError['message'])) {
-        $message = (string) $firstError['message'];
+      if (is_array($firstError) && is_scalar($firstError['message'] ?? NULL)) {
+        $message = $this->shorten((string) $firstError['message']);
         // Include error code if available.
-        if (isset($firstError['code'])) {
+        if (is_scalar($firstError['code'] ?? NULL)) {
           $message .= ' (code: ' . $firstError['code'] . ')';
         }
         return $message;
@@ -366,14 +504,27 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
     if (!empty($data['messages']) && is_array($data['messages'])) {
       $firstMessage = reset($data['messages']);
       if (is_string($firstMessage)) {
-        return $firstMessage;
+        return $this->shorten($firstMessage);
       }
-      if (is_array($firstMessage) && isset($firstMessage['message'])) {
-        return (string) $firstMessage['message'];
+      if (is_array($firstMessage) && is_scalar($firstMessage['message'] ?? NULL)) {
+        return $this->shorten((string) $firstMessage['message']);
       }
     }
 
     return 'Unknown error';
+  }
+
+  /**
+   * Limits the length of a message.
+   *
+   * @param string $message
+   *   The message.
+   *
+   * @return string
+   *   The message, with at most 1024 characters.
+   */
+  private function shorten(string $message): string {
+    return mb_strimwidth($message, 0, 1024, '…');
   }
 
   /**
@@ -398,7 +549,7 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
     $sanitized = ItemBatcher::sanitize($items);
 
     if (count($sanitized) > $maxItems) {
-      $this->logger->warning('Cloudflare purge request received @count items, exceeding the @max-item per-request limit; @dropped item(s) were dropped. Items should be batched via the Purge service before reaching the API.', [
+      $this->log('warning', 'Cloudflare purge request received @count items, exceeding the @max-item per-request limit; @dropped item(s) were dropped. Items should be batched via the Purge service before reaching the API.', [
         '@count' => count($sanitized),
         '@max' => $maxItems,
         '@dropped' => count($sanitized) - $maxItems,
@@ -429,9 +580,9 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
   public function purgeEverything(
     bool $useBearerToken,
     string $zoneId,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string $bearerToken,
+    #[\SensitiveParameter] ?string $authorization,
+    #[\SensitiveParameter] ?string $email,
   ): CloudflarePurgeResult {
     $headers = $this->buildAuthHeaders($useBearerToken, $bearerToken, $authorization, $email);
     return $this->makeRequest($zoneId, $headers, ['purge_everything' => TRUE]);
@@ -461,9 +612,9 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
   public function purgeByUrls(
     bool $useBearerToken,
     string $zoneId,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string $bearerToken,
+    #[\SensitiveParameter] ?string $authorization,
+    #[\SensitiveParameter] ?string $email,
     array $urls,
   ): CloudflarePurgeResult {
     $sanitizedUrls = $this->sanitizeItems($urls);
@@ -473,6 +624,7 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
         success: FALSE,
         statusCode: 0,
         message: 'No valid URLs provided.',
+        retryItems: [],
       );
     }
 
@@ -504,9 +656,9 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
   public function purgeByTags(
     bool $useBearerToken,
     string $zoneId,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string $bearerToken,
+    #[\SensitiveParameter] ?string $authorization,
+    #[\SensitiveParameter] ?string $email,
     array $tags,
   ): CloudflarePurgeResult {
     $sanitizedTags = $this->sanitizeItems($tags);
@@ -516,6 +668,7 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
         success: FALSE,
         statusCode: 0,
         message: 'No valid cache tags provided.',
+        retryItems: [],
       );
     }
 
@@ -547,9 +700,9 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
   public function purgeByPrefixes(
     bool $useBearerToken,
     string $zoneId,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string $bearerToken,
+    #[\SensitiveParameter] ?string $authorization,
+    #[\SensitiveParameter] ?string $email,
     array $prefixes,
   ): CloudflarePurgeResult {
     $sanitizedPrefixes = $this->sanitizeItems($prefixes);
@@ -559,6 +712,7 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
         success: FALSE,
         statusCode: 0,
         message: 'No valid prefixes provided.',
+        retryItems: [],
       );
     }
 
@@ -590,9 +744,9 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
   public function purgeByHostnames(
     bool $useBearerToken,
     string $zoneId,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string $bearerToken,
+    #[\SensitiveParameter] ?string $authorization,
+    #[\SensitiveParameter] ?string $email,
     array $hostnames,
   ): CloudflarePurgeResult {
     $sanitizedHostnames = $this->sanitizeItems($hostnames);
@@ -602,6 +756,7 @@ final class CloudflarePurgeApi implements CloudflarePurgeApiInterface {
         success: FALSE,
         statusCode: 0,
         message: 'No valid hostnames provided.',
+        retryItems: [],
       );
     }
 

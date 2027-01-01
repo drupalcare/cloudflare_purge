@@ -38,7 +38,7 @@ final class CloudflarePurgeByHostname extends FormBase {
    *   The Cloudflare purge service.
    */
   public function __construct(
-    private readonly PurgeInterface $purgeService,
+    protected PurgeInterface $purgeService,
   ) {}
 
   /**
@@ -188,11 +188,9 @@ final class CloudflarePurgeByHostname extends FormBase {
     try {
       $this->purgeService->purgeByHostnames($hostnames);
     }
-    catch (\Exception $e) {
-      // Log full details but show generic message to user to prevent
-      // information disclosure.
-      $this->getLogger('cloudflare_purge')->error('Exception during hostname purge: @message', [
-        '@message' => $e->getMessage(),
+    catch (\Throwable $e) {
+      $this->getLogger('cloudflare_purge')->error('The hostname purge stopped with an unexpected error (@type). Check the Cloudflare credentials and the modules that provide them.', [
+        '@type' => get_debug_type($e),
       ]);
       $this->messenger()->addError($this->t('An unexpected error occurred while purging hostnames. Check the logs for details.'));
     }

@@ -269,6 +269,7 @@ function cloudflare_purge_uninstall(): void {
     // Remove module state (not owned/cleaned up automatically like config).
     \Drupal::state()->delete('cloudflare_purge.last_purge_everything');
     \Drupal::state()->delete('cloudflare_purge.rate_limit');
+    \Drupal::state()->delete('cloudflare_purge.outage');
 
     // Drop the pending-tags table.
     $schema = \Drupal::database()->schema();

@@ -47,12 +47,15 @@ final class CloudflarePurgeCommands extends DrushCommands {
 
   /**
    * Purges all cached content from Cloudflare.
+   *
+   * @return int
+   *   The exit code: 0 when the purge worked, 1 when it did not.
    */
   #[CLI\Command(name: 'cloudflare:purge-all', aliases: ['cf-purge-all', 'cfpa'])]
   #[CLI\Usage(name: 'drush cloudflare:purge-all', description: 'Purge all Cloudflare cache')]
-  public function purgeAll(): void {
+  public function purgeAll(): int {
     if (!$this->checkCredentials()) {
-      return;
+      return self::EXIT_FAILURE;
     }
 
     try {
@@ -60,14 +63,16 @@ final class CloudflarePurgeCommands extends DrushCommands {
 
       if ($result->isSuccess()) {
         $this->logger()->success('Successfully purged all Cloudflare cache.');
+        return self::EXIT_SUCCESS;
       }
-      else {
-        $this->logger()->error('Failed to purge Cloudflare cache: ' . $result->getMessage());
-      }
+
+      $this->logger()->error('Failed to purge Cloudflare cache: ' . $result->getMessage());
     }
-    catch (\Exception $e) {
-      $this->logger()->error('Exception during cache purge: ' . $e->getMessage());
+    catch (\Throwable $e) {
+      $this->logger()->error(sprintf('The purge stopped with an unexpected error (%s). Check the Cloudflare credentials and the modules that provide them.', get_debug_type($e)));
     }
+
+    return self::EXIT_FAILURE;
   }
 
   /**
@@ -75,33 +80,36 @@ final class CloudflarePurgeCommands extends DrushCommands {
    *
    * @param array<int, string> $urls
    *   The URLs to purge (space-separated or comma-separated).
+   *
+   * @return int
+   *   The exit code: 0 when the purge worked, 1 when it did not.
    */
   #[CLI\Command(name: 'cloudflare:purge-url', aliases: ['cf-purge-url', 'cfpu'])]
   #[CLI\Argument(name: 'urls', description: 'URLs to purge (space or comma separated)')]
   #[CLI\Usage(name: 'drush cloudflare:purge-url https://example.com/page', description: 'Purge a single URL')]
   #[CLI\Usage(name: 'drush cf-purge-url https://example.com/a https://example.com/b', description: 'Purge multiple URLs')]
   #[CLI\Usage(name: 'drush cf-purge-url "https://example.com/a,https://example.com/b"', description: 'Purge comma-separated URLs')]
-  public function purgeUrls(array $urls): void {
+  public function purgeUrls(array $urls): int {
     if (!$this->checkCredentials()) {
-      return;
+      return self::EXIT_FAILURE;
     }
 
     $allUrls = $this->parseMultipleInputs($urls);
 
     if ($allUrls === []) {
       $this->logger()->error('At least one URL is required.');
-      return;
+      return self::EXIT_FAILURE;
     }
 
     // Validate URLs.
     foreach ($allUrls as $url) {
       if (!filter_var($url, FILTER_VALIDATE_URL)) {
         $this->logger()->error('Invalid URL: ' . $url);
-        return;
+        return self::EXIT_FAILURE;
       }
     }
 
-    $this->runPurge($allUrls, 'URL', fn(array $items) => $this->purgeService->purgeByUrls($items, FALSE));
+    return $this->runPurge($allUrls, 'URL', fn(array $items) => $this->purgeService->purgeByUrls($items, FALSE));
   }
 
   /**
@@ -109,24 +117,27 @@ final class CloudflarePurgeCommands extends DrushCommands {
    *
    * @param array<int, string> $tags
    *   The cache tags to purge.
+   *
+   * @return int
+   *   The exit code: 0 when the purge worked, 1 when it did not.
    */
   #[CLI\Command(name: 'cloudflare:purge-tags', aliases: ['cf-purge-tags', 'cfpt'])]
   #[CLI\Argument(name: 'tags', description: 'Cache tags to purge (space or comma separated)')]
   #[CLI\Usage(name: 'drush cloudflare:purge-tags node:123 taxonomy_term:45', description: 'Purge by cache tags')]
   #[CLI\Usage(name: 'drush cf-purge-tags "product-1,product-2,product-3"', description: 'Purge comma-separated tags')]
-  public function purgeTags(array $tags): void {
+  public function purgeTags(array $tags): int {
     if (!$this->checkCredentials()) {
-      return;
+      return self::EXIT_FAILURE;
     }
 
     $allTags = $this->parseMultipleInputs($tags);
 
     if ($allTags === []) {
       $this->logger()->error('At least one cache tag is required.');
-      return;
+      return self::EXIT_FAILURE;
     }
 
-    $this->runPurge($allTags, 'tag', fn(array $items) => $this->purgeService->purgeByTags($items, FALSE));
+    return $this->runPurge($allTags, 'tag', fn(array $items) => $this->purgeService->purgeByTags($items, FALSE));
   }
 
   /**
@@ -134,21 +145,24 @@ final class CloudflarePurgeCommands extends DrushCommands {
    *
    * @param array<int, string> $prefixes
    *   The URL prefixes to purge.
+   *
+   * @return int
+   *   The exit code: 0 when the purge worked, 1 when it did not.
    */
   #[CLI\Command(name: 'cloudflare:purge-prefixes', aliases: ['cf-purge-prefixes', 'cfpp'])]
   #[CLI\Argument(name: 'prefixes', description: 'URL prefixes to purge (space or comma separated)')]
   #[CLI\Usage(name: 'drush cloudflare:purge-prefixes example.com/blog/', description: 'Purge all content under /blog/')]
   #[CLI\Usage(name: 'drush cf-purge-prefixes "example.com/products/,example.com/images/"', description: 'Purge multiple prefixes')]
-  public function purgePrefixes(array $prefixes): void {
+  public function purgePrefixes(array $prefixes): int {
     if (!$this->checkCredentials()) {
-      return;
+      return self::EXIT_FAILURE;
     }
 
     $allPrefixes = $this->parseMultipleInputs($prefixes);
 
     if ($allPrefixes === []) {
       $this->logger()->error('At least one prefix is required.');
-      return;
+      return self::EXIT_FAILURE;
     }
 
     // Validate each prefix has a host. The scheme is optional and stripped by
@@ -156,11 +170,11 @@ final class CloudflarePurgeCommands extends DrushCommands {
     foreach ($allPrefixes as $prefix) {
       if (!PrefixNormalizer::isValid($prefix)) {
         $this->logger()->error('Invalid prefix (must include a host, e.g. example.com/path/): ' . $prefix);
-        return;
+        return self::EXIT_FAILURE;
       }
     }
 
-    $this->runPurge($allPrefixes, 'prefix', fn(array $items) => $this->purgeService->purgeByPrefixes($items, FALSE));
+    return $this->runPurge($allPrefixes, 'prefix', fn(array $items) => $this->purgeService->purgeByPrefixes($items, FALSE));
   }
 
   /**
@@ -168,14 +182,17 @@ final class CloudflarePurgeCommands extends DrushCommands {
    *
    * @param array<int, string> $hostnames
    *   The hostnames to purge.
+   *
+   * @return int
+   *   The exit code: 0 when the purge worked, 1 when it did not.
    */
   #[CLI\Command(name: 'cloudflare:purge-hostnames', aliases: ['cf-purge-hosts', 'cfph'])]
   #[CLI\Argument(name: 'hostnames', description: 'Hostnames to purge (space or comma separated)')]
   #[CLI\Usage(name: 'drush cloudflare:purge-hostnames www.example.com', description: 'Purge all content for a hostname')]
   #[CLI\Usage(name: 'drush cf-purge-hosts "cdn.example.com,images.example.com"', description: 'Purge multiple hostnames')]
-  public function purgeHostnames(array $hostnames): void {
+  public function purgeHostnames(array $hostnames): int {
     if (!$this->checkCredentials()) {
-      return;
+      return self::EXIT_FAILURE;
     }
 
     $allHostnames = $this->parseMultipleInputs($hostnames);
@@ -183,18 +200,18 @@ final class CloudflarePurgeCommands extends DrushCommands {
 
     if ($allHostnames === []) {
       $this->logger()->error('At least one hostname is required.');
-      return;
+      return self::EXIT_FAILURE;
     }
 
     // Validate hostnames (no protocol).
     foreach ($allHostnames as $hostname) {
       if (str_starts_with($hostname, 'http://') || str_starts_with($hostname, 'https://')) {
         $this->logger()->error('Do not include protocol. Invalid: ' . $hostname);
-        return;
+        return self::EXIT_FAILURE;
       }
     }
 
-    $this->runPurge($allHostnames, 'hostname', fn(array $items) => $this->purgeService->purgeByHostnames($items, FALSE));
+    return $this->runPurge($allHostnames, 'hostname', fn(array $items) => $this->purgeService->purgeByHostnames($items, FALSE));
   }
 
   /**
@@ -274,8 +291,11 @@ final class CloudflarePurgeCommands extends DrushCommands {
    *   The type of item (for messages).
    * @param callable(array<int, string>): \Drupal\cloudflare_purge\CloudflarePurgeResult $purge
    *   Invokes the matching purge-service method for the full list.
+   *
+   * @return int
+   *   The exit code: 0 when everything was purged, 1 when it was not.
    */
-  private function runPurge(array $items, string $itemType, callable $purge): void {
+  private function runPurge(array $items, string $itemType, callable $purge): int {
     $requested = count($items);
 
     try {
@@ -287,14 +307,16 @@ final class CloudflarePurgeCommands extends DrushCommands {
         // result ever omits it.
         $purged = $result->getPurgedCount() ?? $requested;
         $this->logger()->success(sprintf('Successfully purged %d %s from Cloudflare.', $purged, $this->pluralize($itemType, $purged)));
+        return self::EXIT_SUCCESS;
       }
-      else {
-        $this->logger()->error(sprintf('Cloudflare %s purge failed: %s', $itemType, $result->getMessage()));
-      }
+
+      $this->logger()->error(sprintf('Cloudflare %s purge failed: %s', $itemType, $result->getMessage()));
     }
-    catch (\Exception $e) {
-      $this->logger()->error('Exception during ' . $itemType . ' purge: ' . $e->getMessage());
+    catch (\Throwable $e) {
+      $this->logger()->error(sprintf('The %s purge stopped with an unexpected error (%s). Check the Cloudflare credentials and the modules that provide them.', $itemType, get_debug_type($e)));
     }
+
+    return self::EXIT_FAILURE;
   }
 
   /**

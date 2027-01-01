@@ -60,12 +60,8 @@ class QueueBacklogAdvisor implements QueueBacklogAdvisorInterface {
   public function getWarnings(): array {
     $config = $this->configFactory->get(CloudflarePurgeSettings::NAME);
 
-    // Nothing is merged into the pending set (and therefore nothing can back
-    // up) unless queueing is in use.
-    if ($config->get('auto_purge_use_queue') !== TRUE) {
-      return [];
-    }
-
+    // Tags can also wait while queueing is off, because a tag that could not
+    // be purged at once is kept for cron.
     $pendingCount = $this->pendingTagsStore->count();
     $queueItemCount = $this->queueFactory->get(CloudflareCacheTagInvalidator::QUEUE_NAME)->numberOfItems();
 
@@ -77,7 +73,8 @@ class QueueBacklogAdvisor implements QueueBacklogAdvisorInterface {
       return [];
     }
 
-    if ($config->get('queue_max_age_enabled') !== TRUE) {
+    // The settings form shows this option only while queueing is on.
+    if ($config->get('auto_purge_use_queue') === TRUE && $config->get('queue_max_age_enabled') !== TRUE) {
       $warning = $this->t('@warning Since queued items are not currently discarded by age, consider enabling "Discard queued items older than the configured TTL" below so the queue cannot grow without bound while purges catch up.', [
         '@warning' => $warning,
       ]);

@@ -208,6 +208,41 @@ class RelayPurgeApiTest extends UnitTestCase {
   }
 
   /**
+   * Relay mode off: the inner client gets the values, an error trace does not.
+   */
+  public function testRelayOffEmptiesTheCredentialArguments(): void {
+    $calls = [];
+    $record = static function (mixed ...$arguments) use (&$calls): CloudflarePurgeResult {
+      foreach (debug_backtrace() as $frame) {
+        if (($frame['class'] ?? '') === RelayPurgeApi::class && str_starts_with($frame['function'], 'purge')) {
+          // The token, the API key and the email.
+          $calls[$frame['function']] = [
+            array_slice($arguments, 2, 3),
+            array_map(
+              static fn(mixed $value): mixed => $value instanceof \SensitiveParameterValue ? $value->getValue() : $value,
+              array_slice($frame['args'] ?? [], 2, 3),
+            ),
+          ];
+        }
+      }
+      return new CloudflarePurgeResult(TRUE, 200, 'ok');
+    };
+    $inner = $this->createMock(CloudflarePurgeApiInterface::class);
+    $methods = ['purgeEverything', 'purgeByUrls', 'purgeByTags', 'purgeByPrefixes', 'purgeByHostnames'];
+    foreach ($methods as $method) {
+      $inner->expects($this->once())->method($method)->willReturnCallback($record);
+    }
+    $api = $this->api(CloudflarePurgeSettings::AUTH_BEARER, $this->createMock(RelayTransportInterface::class), $inner);
+    $values = ['made-up-1', 'made-up-2', 'made-up-3'];
+    foreach ($methods as $method) {
+      $items = $method === 'purgeEverything' ? [] : [['a']];
+      $api->$method(FALSE, 'zone', ...$values, ...$items);
+    }
+
+    $this->assertSame(array_fill_keys($methods, [$values, ['', NULL, NULL]]), $calls);
+  }
+
+  /**
    * The real transport: a missing socket fails as "unreachable".
    */
   public function testRealTransportMissingSocket(): void {

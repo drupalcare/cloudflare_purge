@@ -34,7 +34,7 @@ final class CloudflarePurgeByPrefix extends FormBase {
    *   The Cloudflare purge service.
    */
   public function __construct(
-    private readonly PurgeInterface $purgeService,
+    protected PurgeInterface $purgeService,
   ) {}
 
   /**
@@ -177,11 +177,9 @@ final class CloudflarePurgeByPrefix extends FormBase {
     try {
       $this->purgeService->purgeByPrefixes($prefixes);
     }
-    catch (\Exception $e) {
-      // Log full details but show generic message to user to prevent
-      // information disclosure.
-      $this->getLogger('cloudflare_purge')->error('Exception during prefix purge: @message', [
-        '@message' => $e->getMessage(),
+    catch (\Throwable $e) {
+      $this->getLogger('cloudflare_purge')->error('The prefix purge stopped with an unexpected error (@type). Check the Cloudflare credentials and the modules that provide them.', [
+        '@type' => get_debug_type($e),
       ]);
       $this->messenger()->addError($this->t('An unexpected error occurred while purging by prefix. Check the logs for details.'));
     }

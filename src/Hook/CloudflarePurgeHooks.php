@@ -2,6 +2,7 @@
 
 namespace Drupal\cloudflare_purge\Hook;
 
+use Drupal\cloudflare_purge\Cache\CloudflareCacheTagInvalidator;
 use Drupal\Core\Url;
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Core\Hook\Attribute\Hook;
@@ -12,6 +13,16 @@ use Drupal\Core\StringTranslation\StringTranslationTrait;
  */
 class CloudflarePurgeHooks {
   use StringTranslationTrait;
+
+  /**
+   * The longest time, in seconds, that new tags wait during an outage.
+   */
+  private const MAX_OUTAGE_WAIT = 21600;
+
+  /**
+   * The number of queue items above which an outage adds no more items.
+   */
+  private const MAX_OUTAGE_ITEMS = 100;
 
   /**
    * Implements hook_help().
@@ -93,14 +104,17 @@ class CloudflarePurgeHooks {
       // the queue worker (which core's cron already invokes) runs. The queue
       // worker itself handles the actual purge processing.
       //
-      // This runs unconditionally, not only while queueing is enabled: the
-      // drain is a cheap no-op when the pending set is empty, and running it
-      // always
-      // means tags left pending when queueing is turned off (or on setups that
-      // process the queue separately from cron) are still drained and purged
-      // rather than stranded. The drainer takes its own lock, so overlapping
-      // cron runs are safe.
-      \Drupal::service('cloudflare_purge.pending_tag_drainer')->drain();
+      // This does not depend on the queueing setting: the drain is a cheap
+      // no-op when the pending set is empty, and tags left pending when
+      // queueing is turned off (or on setups that process the queue separately
+      // from cron) are still drained and purged rather than stranded. The
+      // drainer takes its own lock, so overlapping cron runs are safe.
+      //
+      // During an outage new tags wait in the pending set, which has no
+      // duplicates.
+      if (!$this->tagsMustWait($config->get('queue_max_age_enabled') === TRUE)) {
+        \Drupal::service('cloudflare_purge.pending_tag_drainer')->drain();
+      }
       // Log cron run if detailed logging is enabled.
       if ($config->get('logging_enabled') === TRUE) {
         \Drupal::logger('cloudflare_purge')->debug('Cloudflare Purge cron executed.');
@@ -111,6 +125,42 @@ class CloudflarePurgeHooks {
         '@message' => $e->getMessage(),
       ]);
     }
+  }
+
+  /**
+   * Whether new tags must stay in the pending set in this cron run.
+   *
+   * During an outage the item in the queue finds out whether Cloudflare
+   * answers again, so without an item nothing has to wait. Nor does anything
+   * wait when old queue items are dropped: the wait would count toward the age
+   * of the tags. The wait has a limit because one item that fails in every run
+   * looks like an outage, and must not hold back the tags that Cloudflare
+   * would accept.
+   *
+   * @param bool $dropsOldItems
+   *   TRUE when the queue drops items that are too old.
+   *
+   * @return bool
+   *   TRUE when the tags must wait.
+   */
+  private function tagsMustWait(bool $dropsOldItems): bool {
+    if ($dropsOldItems || \Drupal::state()->get(CloudflareCacheTagInvalidator::OUTAGE_STATE_KEY) !== TRUE) {
+      return FALSE;
+    }
+    $items = \Drupal::queue(CloudflareCacheTagInvalidator::QUEUE_NAME)->numberOfItems();
+    if ($items < 1) {
+      return FALSE;
+    }
+    if ($items >= self::MAX_OUTAGE_ITEMS) {
+      return TRUE;
+    }
+    $oldest = \Drupal::service('cloudflare_purge.pending_tags_store')->getOldestTimestamp();
+    if ($oldest === NULL) {
+      return FALSE;
+    }
+    // A negative age means that the server clock was set back.
+    $age = \Drupal::time()->getCurrentTime() - $oldest;
+    return $age >= 0 && $age < self::MAX_OUTAGE_WAIT;
   }
 
 }

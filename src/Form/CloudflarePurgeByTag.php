@@ -38,7 +38,7 @@ final class CloudflarePurgeByTag extends FormBase {
    *   The Cloudflare purge service.
    */
   public function __construct(
-    private readonly PurgeInterface $purgeService,
+    protected PurgeInterface $purgeService,
   ) {}
 
   /**
@@ -181,11 +181,9 @@ final class CloudflarePurgeByTag extends FormBase {
     try {
       $this->purgeService->purgeByTags($tags);
     }
-    catch (\Exception $e) {
-      // Log full details but show generic message to user to prevent
-      // information disclosure.
-      $this->getLogger('cloudflare_purge')->error('Exception during tag purge: @message', [
-        '@message' => $e->getMessage(),
+    catch (\Throwable $e) {
+      $this->getLogger('cloudflare_purge')->error('The tag purge stopped with an unexpected error (@type). Check the Cloudflare credentials and the modules that provide them.', [
+        '@type' => get_debug_type($e),
       ]);
       $this->messenger()->addError($this->t('An unexpected error occurred while purging cache tags. Check the logs for details.'));
     }

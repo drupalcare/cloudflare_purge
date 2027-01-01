@@ -22,8 +22,8 @@ interface QueueBacklogAdvisorInterface {
    *
    * @return array<int, \Drupal\Core\StringTranslation\TranslatableMarkup>
    *   Zero or more warning messages, ready to render (e.g. via
-   *   Messenger::addWarning()). Empty when automatic purging isn't using the
-   *   queue, or when nothing looks concerning.
+   *   Messenger::addWarning()). Empty when nothing looks concerning. Tags can
+   *   wait for cron even when automatic purging isn't using the queue.
    */
   public function getWarnings(): array;
 

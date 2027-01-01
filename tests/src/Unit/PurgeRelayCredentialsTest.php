@@ -112,6 +112,44 @@ final class PurgeRelayCredentialsTest extends UnitTestCase {
   }
 
   /**
+   * Only complete values are used for a request.
+   *
+   * @param array<string, string> $values
+   *   The credentials.
+   *
+   * @dataProvider unusableCredentials
+   */
+  #[DataProvider('unusableCredentials')]
+  public function testUnusableCredentialsStopThePurge(array $values): void {
+    $purge = $this->buildPurge(
+      $this->apiNeverCalled(),
+      $this->messengerExpectingError('The Cloudflare credentials have white space or a control character inside a value.'),
+      FALSE,
+      ['cloudflare_purge_credentials' => ['zone_id' => self::ZONE] + $values],
+    );
+    $result = $purge->purgeEverything();
+    $this->assertFalse($result->isSuccess());
+    $this->assertSame([], $result->getRetryItems());
+  }
+
+  /**
+   * Provides credentials that cannot be used.
+   *
+   * @return array<string, array{array<string, string>}>
+   *   The credentials.
+   */
+  public static function unusableCredentials(): array {
+    return [
+      'token, space' => [['bearer_token' => 'made up']],
+      'token, tab' => [['bearer_token' => "made\tup"]],
+      'token, wide space' => [['bearer_token' => "made\u{A0}up"]],
+      'token, control character' => [['bearer_token' => "made\x01up"]],
+      'key' => [['email' => 'made-up@example.com', 'authorization' => "made\nup"]],
+      'email' => [['email' => 'made up@example.com', 'authorization' => 'made-up']],
+    ];
+  }
+
+  /**
    * Relay on: the purge reaches the API with an empty zone and no secrets.
    */
   public function testRelayModePassesValidationWithEmptyZone(): void {

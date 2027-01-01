@@ -26,15 +26,21 @@ class RelayProtocolTest extends UnitTestCase {
    * Every protocol value matches the relay's.
    */
   public function testValuesMatchTheRelay(): void {
-    $this->assertSame(1, RelayProtocol::VERSION);
-    $this->assertSame(16384, RelayProtocol::MAX_REQUEST_BYTES);
-    $this->assertSame(2.0, RelayProtocol::TIMEOUT_SECONDS);
-    $this->assertSame(100, RelayProtocol::MAX_ITEMS);
-    $this->assertSame(['urls', 'hostnames', 'tags', 'prefixes', 'everything'], RelayProtocol::KINDS);
-    $this->assertSame(['v', 'kind', 'items'], RelayProtocol::KEYS);
-    $this->assertSame("accepted\n", RelayProtocol::ANSWER_ACCEPTED);
-    $this->assertSame("busy\n", RelayProtocol::ANSWER_BUSY);
-    $this->assertSame('refused ', RelayProtocol::ANSWER_REFUSED_PREFIX);
+    $expected = [
+      'VERSION' => 1,
+      'MAX_REQUEST_BYTES' => 16384,
+      'TIMEOUT_SECONDS' => 2.0,
+      'MAX_ITEMS' => 100,
+      'KINDS' => ['urls', 'hostnames', 'tags', 'prefixes', 'everything'],
+      'KEYS' => ['v', 'kind', 'items'],
+      'ANSWER_ACCEPTED' => "accepted\n",
+      'ANSWER_BUSY' => "busy\n",
+      'ANSWER_REFUSED_PREFIX' => 'refused ',
+    ];
+    $actual = (new \ReflectionClass(RelayProtocol::class))->getConstants();
+    foreach ($expected as $name => $value) {
+      $this->assertSame($value, $actual[$name] ?? NULL, $name);
+    }
   }
 
   /**

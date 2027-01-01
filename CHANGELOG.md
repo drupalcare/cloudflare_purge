@@ -5,7 +5,22 @@ All notable changes to the Cloudflare Purge module will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.1.9] — 2027-01-01
+
+### Changed
+- **The five Drush purge commands now exit with code 1 when the purge failed.** This includes missing credentials, invalid input and a partial purge. They always exited with 0 before, so a deploy script that runs one of them and stops on errors can now stop where it used to continue.
+
+### Fixed
+- With automatic purging on and the queue off, tags that Cloudflare could not purge because of a connection error, a timeout, a server error or a rate limit are no longer lost. They are added to the pending tags, and cron purges them. When only some of the tags were purged, only the others are kept. A refused token is logged and not retried, as before.
+- During a Cloudflare or network outage, the queue worker no longer uses all retries of an item in one cron run and then drops its tags. A connection error, a timeout or a server error now stops the run after one request and keeps the item. The item moves to the end of the queue, so an item that fails in every run does not hold back the others.
+- The warning about a large number of waiting tags also appears when the queue is turned off and tags are waiting, and the Queued Tags page explains why they are waiting.
+- A purge from the queue that fails for another reason is tried once in each cron run. Before, all its attempts could happen in one cron run.
+- While Cloudflare is not available, new cache tags wait in the pending tags, without duplicates, so frequent cron runs no longer add an item each time. Cron adds them to the queue after Cloudflare answers again, or after six hours while the queue has fewer than 100 items. Tags do not wait when the age limit for queue items is on. The Queued Tags page explains this while it happens.
+- When only some tags of a queue item were purged because of an outage or a rate limit, only the other tags are sent again.
+- The log entry of a failed purge from the queue shows the correct number of attempts, which is four.
+- The purge forms show an error message and write a log entry after every kind of unexpected error. Before, a PHP error stopped the page.
+- Credentials with white space around them are accepted.
+- Error log entries are shorter: one entry for each failed request, with the type of the error or the answer's status and message.
 
 ## [3.1.8] — 2026-12-31
 

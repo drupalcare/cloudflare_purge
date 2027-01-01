@@ -66,13 +66,14 @@ final class RelayPurgeApi implements CloudflarePurgeApiInterface {
   public function purgeEverything(
     bool $useBearerToken,
     string $zoneId,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string $bearerToken,
+    #[\SensitiveParameter] ?string $authorization,
+    #[\SensitiveParameter] ?string $email,
   ): CloudflarePurgeResult {
+    [$token, $key, $mail] = self::takeCredentials($bearerToken, $authorization, $email);
     $address = $this->relayAddress();
     if ($address === NULL) {
-      return $this->inner->purgeEverything($useBearerToken, $zoneId, $bearerToken, $authorization, $email);
+      return $this->inner->purgeEverything($useBearerToken, $zoneId, $token, $key, $mail);
     }
     return $this->send($address, RelayProtocol::KIND_EVERYTHING, []);
   }
@@ -83,14 +84,15 @@ final class RelayPurgeApi implements CloudflarePurgeApiInterface {
   public function purgeByUrls(
     bool $useBearerToken,
     string $zoneId,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string $bearerToken,
+    #[\SensitiveParameter] ?string $authorization,
+    #[\SensitiveParameter] ?string $email,
     array $urls,
   ): CloudflarePurgeResult {
+    [$token, $key, $mail] = self::takeCredentials($bearerToken, $authorization, $email);
     $address = $this->relayAddress();
     if ($address === NULL) {
-      return $this->inner->purgeByUrls($useBearerToken, $zoneId, $bearerToken, $authorization, $email, $urls);
+      return $this->inner->purgeByUrls($useBearerToken, $zoneId, $token, $key, $mail, $urls);
     }
     return $this->send($address, RelayProtocol::KIND_URLS, $urls);
   }
@@ -101,14 +103,15 @@ final class RelayPurgeApi implements CloudflarePurgeApiInterface {
   public function purgeByTags(
     bool $useBearerToken,
     string $zoneId,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string $bearerToken,
+    #[\SensitiveParameter] ?string $authorization,
+    #[\SensitiveParameter] ?string $email,
     array $tags,
   ): CloudflarePurgeResult {
+    [$token, $key, $mail] = self::takeCredentials($bearerToken, $authorization, $email);
     $address = $this->relayAddress();
     if ($address === NULL) {
-      return $this->inner->purgeByTags($useBearerToken, $zoneId, $bearerToken, $authorization, $email, $tags);
+      return $this->inner->purgeByTags($useBearerToken, $zoneId, $token, $key, $mail, $tags);
     }
     return $this->send($address, RelayProtocol::KIND_TAGS, $tags);
   }
@@ -119,14 +122,15 @@ final class RelayPurgeApi implements CloudflarePurgeApiInterface {
   public function purgeByPrefixes(
     bool $useBearerToken,
     string $zoneId,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string $bearerToken,
+    #[\SensitiveParameter] ?string $authorization,
+    #[\SensitiveParameter] ?string $email,
     array $prefixes,
   ): CloudflarePurgeResult {
+    [$token, $key, $mail] = self::takeCredentials($bearerToken, $authorization, $email);
     $address = $this->relayAddress();
     if ($address === NULL) {
-      return $this->inner->purgeByPrefixes($useBearerToken, $zoneId, $bearerToken, $authorization, $email, $prefixes);
+      return $this->inner->purgeByPrefixes($useBearerToken, $zoneId, $token, $key, $mail, $prefixes);
     }
     return $this->send($address, RelayProtocol::KIND_PREFIXES, $prefixes);
   }
@@ -137,16 +141,49 @@ final class RelayPurgeApi implements CloudflarePurgeApiInterface {
   public function purgeByHostnames(
     bool $useBearerToken,
     string $zoneId,
-    string $bearerToken,
-    ?string $authorization,
-    ?string $email,
+    #[\SensitiveParameter] string $bearerToken,
+    #[\SensitiveParameter] ?string $authorization,
+    #[\SensitiveParameter] ?string $email,
     array $hostnames,
   ): CloudflarePurgeResult {
+    [$token, $key, $mail] = self::takeCredentials($bearerToken, $authorization, $email);
     $address = $this->relayAddress();
     if ($address === NULL) {
-      return $this->inner->purgeByHostnames($useBearerToken, $zoneId, $bearerToken, $authorization, $email, $hostnames);
+      return $this->inner->purgeByHostnames($useBearerToken, $zoneId, $token, $key, $mail, $hostnames);
     }
     return $this->send($address, RelayProtocol::KIND_HOSTNAMES, $hostnames);
+  }
+
+  /**
+   * Returns the credentials and empties the arguments they came in.
+   *
+   * An error trace shows the current arguments of every active method, and PHP
+   * 8.1 does not know the SensitiveParameter attribute. The references matter:
+   * OPcache removes a plain assignment that nothing reads.
+   *
+   * @param string $bearerToken
+   *   The bearer token.
+   * @param string|null $authorization
+   *   The API key.
+   * @param string|null $email
+   *   The email.
+   *
+   * @param-out string $bearerToken
+   * @param-out null $authorization
+   * @param-out null $email
+   *
+   * @return array{string, string|null, string|null}
+   *   The bearer token, the API key and the email.
+   */
+  private static function takeCredentials(
+    #[\SensitiveParameter] string &$bearerToken,
+    #[\SensitiveParameter] ?string &$authorization,
+    #[\SensitiveParameter] ?string &$email,
+  ): array {
+    $credentials = [$bearerToken, $authorization, $email];
+    $bearerToken = '';
+    $authorization = $email = NULL;
+    return $credentials;
   }
 
   /**
@@ -189,7 +226,7 @@ final class RelayPurgeApi implements CloudflarePurgeApiInterface {
 
       if ($kind !== RelayProtocol::KIND_EVERYTHING && $list === []) {
         // Same answer as the base client for an empty payload.
-        return new CloudflarePurgeResult(success: FALSE, statusCode: 0, message: 'Empty payload provided.');
+        return new CloudflarePurgeResult(success: FALSE, statusCode: 0, message: 'Empty payload provided.', retryItems: []);
       }
       if (count($list) > RelayProtocol::MAX_ITEMS) {
         return $this->refused('too_many_items');

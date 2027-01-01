@@ -121,6 +121,21 @@ final class CredentialResolver implements CredentialResolverInterface {
    * {@inheritdoc}
    */
   public function getCredential(string $name): ?string {
+    // White space around a value is not part of it.
+    $value = $this->readCredential($name);
+    return $value === NULL ? NULL : trim($value);
+  }
+
+  /**
+   * Reads a credential from the first source that has it.
+   *
+   * @param string $name
+   *   The credential name.
+   *
+   * @return string|null
+   *   The value as it is stored, or NULL.
+   */
+  private function readCredential(string $name): ?string {
     // Priority 1: settings.php override.
     $settingsCredentials = Settings::get(self::SETTINGS_OVERRIDE_KEY);
     if (is_array($settingsCredentials) && !empty($settingsCredentials[$name])) {

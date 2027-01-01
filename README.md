@@ -6,6 +6,7 @@ Comprehensive Cloudflare CDN cache purging directly from your Drupal site.
 
 - [Introduction](#introduction)
 - [Features](#features)
+- [What is purged and when](#what-is-purged-and-when)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Configuration](#configuration)
@@ -14,6 +15,7 @@ Comprehensive Cloudflare CDN cache purging directly from your Drupal site.
 - [Drush Commands](#drush-commands)
 - [Security](#security)
 - [Troubleshooting](#troubleshooting)
+- [Upgrading](#upgrading)
 - [Maintainers](#maintainers)
 
 ## Introduction
@@ -33,7 +35,7 @@ Use this module when you need to purge Cloudflare cache and:
 ## Features
 
 - **Purge Everything** - Clear all cached content with confirmation dialog
-- **Purge by URL** - Clear one or more specific URLs (up to 100 per request)
+- **Purge by URL** - Clear one or more specific URLs (sent in batches of 100)
 - **Purge by Cache Tag** - Clear content by cache tags (all plans)
 - **Purge by Prefix** - Clear all content under URL prefixes (all plans)
 - **Purge by Hostname** - Clear all content for specific hostnames (all plans)
@@ -43,19 +45,51 @@ Use this module when you need to purge Cloudflare cache and:
 - **Bearer Token Authentication** - Modern, secure API authentication (recommended)
 - **Legacy API Key Authentication** - Support for Email + API Key method
 - **Key Module Integration** - Secure credential storage with the Key module (optional)
-- **Plain Text Storage** - Quick setup with database storage
+- **Database Storage** - Quick setup with plain text in the database
 - **Settings.php Override** - Store credentials securely in settings.php for production
 - **Smart Detection** - Automatically detects existing configuration on upgrade
-- **Drush 13 Commands** - Command-line cache purging for all operations
+- **Drush Commands** - Command-line cache purging for all operations
 - **Credential Validation** - Forms disabled until credentials are configured
 - **CSRF Protection** - Built-in security for all routes
 - **Permissions System** - Granular access control
 - **Free Tier Compatible** - Works with Cloudflare's free plan
 - **Responsive UI** - Modern two-column layout with Cloudflare branding
 
+## What is purged and when
+
+Nothing is purged automatically until you tick **Enable automatic cache tag
+purging**. Then, when Drupal invalidates cache tags, the module sends the tags
+of the selected entity types to Cloudflare. If you turn off **Emit only
+purgeable tags in the Cache-Tag header**, it sends every invalidated tag.
+
+- **Queue off (default):** tags are purged during the request. After a
+  connection error, a timeout, a server error or a rate limit, the tags that
+  were not purged are kept, and cron purges them through the queue.
+- **Queue on:** tags are collected in a list without duplicates. Cron moves
+  them into queue items of up to 100 tags and purges them.
+- **Refused token:** the error is logged and the purge is not retried.
+
+In the queue:
+
+- A connection error, a timeout or a server error stops the run after one
+  request. The item moves to the end of the queue and keeps all its attempts.
+- A rate limit stops the run and keeps the item.
+- A refused token drops the item at once.
+- Any other failure is tried once in each cron run. The item is dropped after
+  the fourth attempt.
+- A queued item is also dropped when a later "Purge Everything" already covers
+  it, or when it is older than the age limit you turned on.
+
+The queue settings **Discard queued items older than the configured TTL** and
+**Maximum queue item age (seconds)** show only when the queue is on. If the
+first one was saved as on, it still applies after you turn the queue off.
+
+Manual purges are not queued or retried. **Purge entire zone when all caches
+are flushed** is a separate setting and is off by default.
+
 ## Requirements
 
-- **Drupal**: 10.3+ or 11+
+- **Drupal**: 10, 11 or 12
 - **PHP**: 8.1 or higher
 - **Cloudflare Account**: Free tier or higher
 - **Cloudflare API Access**: Zone ID and either:
@@ -92,8 +126,8 @@ drush en cloudflare_purge
 
 3. **Choose Storage Method:**
 
-   - **Plain text input** - Store credentials in Drupal configuration (database)
-   - **Secure key input** - Use the Key module for stronger security (requires Key module)
+   - **In the database (plain text)** - Stored in Drupal configuration
+   - **Key module** - Shown when the Key module is enabled
 
 4. Enter your credentials based on your selections
 
@@ -106,7 +140,7 @@ This is the most secure method with granular permissions.
 1. Select **"Bearer Token"** as your authentication method
 2. Choose your storage method
 3. Enter your **Zone ID**
-4. Enter your **Bearer Token** (or select from Key module if using secure storage).
+4. Enter your **API token** (or select its key if you use the Key module).
    Once saved, the token and the Global API key are never shown again on the
    form; leave the field blank to keep the saved value.
 5. Save configuration
@@ -116,7 +150,7 @@ This is the most secure method with granular permissions.
 1. Log into your Cloudflare dashboard
 2. Go to **Profile** » **API Tokens**
 3. Click **Create Token**
-4. Use the **"Edit zone DNS"** template or create a custom token
+4. Create a custom token
 5. Set permissions:
    - **Zone** » **Cache Purge** » **Purge**
 6. Select your specific zone(s)
@@ -134,7 +168,7 @@ Less secure, grants full account access. Use only if Bearer Token is not availab
 5. Enter your **API Key** (Global API Key)
 6. Save configuration
 
-#### Storage: Secure Key Input (Recommended)
+#### Storage: Key Module (Recommended)
 
 For production environments, use the Key module to store credentials outside the database:
 
@@ -151,19 +185,19 @@ For production environments, use the Key module to store credentials outside the
    - Recommended key provider: "Configuration" for development, "File" for production
 
 3. In Cloudflare Purge settings:
-   - Select **"Secure key input"** as storage method
+   - Select **"Key module"** as storage method
    - Select your keys from the dropdown menus
    - Save configuration
 
-#### Storage: Plain Text Input
+#### Storage: In the Database
 
 For development or quick setup:
 
-1. Select **"Plain text input"** as storage method
+1. Select **"In the database (plain text)"** as storage method
 2. Enter credentials directly in the text fields
 3. Save configuration
 
-**Note:** Plain text credentials are stored in Drupal's configuration system (database). For production, use either Secure key input or settings.php override.
+**Note:** Plain text credentials are stored in Drupal's configuration system (database). For production, use either the Key module or a settings.php override.
 
 **Finding Your Credentials:**
 
@@ -260,9 +294,9 @@ Navigate to **Configuration** » **Cloudflare Purge** » **Auto-Purge Settings**
 
 Configure automatic cache purging when Drupal cache tags are invalidated:
 
-- **Enable automatic purging** - Purge Cloudflare when content changes
+- **Enable automatic cache tag purging** - Purge Cloudflare when content changes
 - **Entity types** - Select which entities trigger automatic purges (node, taxonomy_term, media, etc.)
-- **Queue processing** - Use queue for high-traffic sites (recommended)
+- **Use queue for automatic purging** - Recommended for high-traffic sites
 - **Tag prefix** - Add prefix for multi-site setups sharing a Cloudflare zone
 - **Rate limiting** - Limit requests per minute to avoid API limits
 - **Detailed logging** - Enable for debugging
@@ -279,11 +313,12 @@ Navigate to **Configuration** » **Cloudflare Purge**:
 |-----------|------|-------------|
 | Credentials | `/admin/config/cloudflare-purge/credentials` | Configure API credentials |
 | Auto-Purge Settings | `/admin/config/cloudflare-purge/settings` | Configure automatic purging |
-| Purge by URL | `/admin/config/cloudflare-purge/purge-url` | Purge URLs (auto-batched; 100/request, 500 on Enterprise) |
+| Purge by URL | `/admin/config/cloudflare-purge/purge-url` | Purge URLs (sent in batches of 100) |
 | Purge by Cache Tag | `/admin/config/cloudflare-purge/purge-tag` | Purge by cache tags (all plans) |
 | Purge by Prefix | `/admin/config/cloudflare-purge/purge-prefix` | Purge by URL prefix (all plans) |
 | Purge by Hostname | `/admin/config/cloudflare-purge/purge-hostname` | Purge by hostname (all plans) |
 | Purge Everything | `/admin/config/cloudflare-purge/purge-everything` | Clear entire cache |
+| Queued Tags | `/admin/config/cloudflare-purge/queued-tags` | See tags waiting for cron |
 | Purge History | `/admin/config/cloudflare-purge/history` | View recent operations |
 | Plans & Limits | `/admin/config/cloudflare-purge/limits` | Cloudflare limits by plan, with sources |
 
@@ -309,7 +344,19 @@ Navigate to **Administration** » **People** » **Permissions** to configure:
 | Purge entire Cloudflare cache | `cloudflare purge everything` | Clear all cached content |
 | View Cloudflare purge history | `view cloudflare purge history` | View recent purge operations |
 
+"Administer Cloudflare Purge" and "Purge entire Cloudflare cache" are marked as
+restricted. "Queued Tags" opens with "Administer Cloudflare Purge" or "Perform
+manual Cloudflare purge operations".
+
 ## Drush Commands
+
+The `drush` commands in this file need Drush 12.5 or 13. Without it, use the
+Cloudflare Purge pages, Extend, `/update.php` and the Performance page.
+
+The five purge commands exit with code 0 when everything was purged. They exit
+with code 1 when credentials are missing, the input is not valid, or all or part
+of the purge failed. A deploy script that stops on errors will stop there.
+`cloudflare:status` only reports.
 
 ### Purge All Cache
 
@@ -337,7 +384,7 @@ drush cf-purge-url https://example.com/a https://example.com/b
 drush cfpu "https://example.com/a,https://example.com/b"
 ```
 
-Purges specific URLs from Cloudflare cache (up to 100 per request, automatically batched).
+Purges specific URLs from Cloudflare cache, in batches of 100.
 
 ### Purge by Cache Tag (All Plans)
 
@@ -352,7 +399,7 @@ drush cf-purge-tags node:123 taxonomy_term:45
 drush cfpt "product-1,product-2,product-3"
 ```
 
-Purges content by cache tags (up to 100 per request).
+Purges content by cache tags, in batches of 100.
 
 ### Purge by Prefix (All Plans)
 
@@ -367,7 +414,7 @@ drush cf-purge-prefixes "https://example.com/products/,https://example.com/image
 drush cfpp https://example.com/blog/
 ```
 
-Purges all content under URL prefixes (up to 100 per request).
+Purges all content under URL prefixes, in batches of 100.
 
 ### Purge by Hostname (All Plans)
 
@@ -382,7 +429,7 @@ drush cf-purge-hosts "cdn.example.com,images.example.com"
 drush cfph cdn.example.com
 ```
 
-Purges all content for specific hostnames (up to 100 per request).
+Purges all content for specific hostnames, in batches of 100.
 
 ### Check Status
 
@@ -471,7 +518,7 @@ You have partial credentials in `settings.php` but not a complete set. Either:
 
 ### Key Module Not Showing
 
-**Problem:** "Secure key input" option not available.
+**Problem:** "Key module" storage option not available.
 
 **Solution:**
 1. Install the Key module:
@@ -495,6 +542,10 @@ You have partial credentials in `settings.php` but not a complete set. Either:
    - Bearer Token missing **Cache Purge** permission
    - Rate limit exceeded
 
+Error messages name the status and Cloudflare's message, or the type of the
+error. White space around a credential is ignored. White space or a control
+character inside the token, email or key is refused, so enter the value again.
+
 ### Tag/Prefix/Hostname Purging Fails
 
 **Problem:** Purge by tag, prefix, or hostname returns an error.
@@ -503,7 +554,8 @@ You have partial credentials in `settings.php` but not a complete set. Either:
 1. Check you haven't exceeded rate limits (Free: 5 requests/minute)
 2. Verify the format is correct:
    - Tags: No spaces, colon-style (e.g., `node:123`)
-   - Prefixes: Full URLs (e.g., `https://example.com/blog/`)
+   - Prefixes: A host and path (e.g., `example.com/blog/`); a scheme such
+     as `https://` is removed
    - Hostnames: No protocol (e.g., `cdn.example.com`)
 
 ### Auto-Purge Not Working
@@ -534,7 +586,7 @@ Cloudflare enforces rate limits on purge requests (tag/prefix/hostname/purge eve
 
 If you exceed the rate limit, wait and try again.
 
-**Module Rate Limiting Note:** The module's built-in rate limiting uses Drupal's State API which is per-server. In load-balanced environments, each server maintains its own counter. For strict rate limiting across multiple servers, consider using a shared storage solution like Redis.
+**Module Rate Limiting Note:** The module counts its own requests with Drupal's State API, which is stored in the site's database. Web servers that share one database share the counter. Requests sent at the same moment can go slightly over the limit.
 
 ### Bearer Token Permissions
 
@@ -545,6 +597,25 @@ Ensure your Bearer Token has the correct permission:
 3. Find your token and click **Edit**
 4. Verify: **Zone** » **Cache Purge** » **Purge** is enabled
 5. Verify the token is applied to your specific zone
+
+## Upgrading
+
+Back up the site and update the module. Then run the database updates at
+`/update.php` and clear the caches on the Performance page, or run `drush updb`
+and `drush cr` with Drush 12.5 or 13.
+
+Coming from 3.1.8 or earlier, check these changes:
+
+- The Drush purge commands now exit with code 1 when a purge fails. Before,
+  they exited with 0. Check deploy scripts that run them.
+- With the queue off, tags that could not be purged for a passing reason are
+  now kept for cron.
+- A Cloudflare or network outage no longer uses up the queue retries. During an
+  outage, new cache tags wait on the Queued Tags page. Cron adds them to the
+  queue after Cloudflare answers again, or after six hours
+  while the queue has fewer than 100 items. They do not wait when the age limit
+  for queue items is on.
+- Error messages are clearer and shorter.
 
 ## Cloudflare API Limits
 

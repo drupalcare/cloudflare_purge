@@ -28,7 +28,7 @@ final class CloudflarePurgeClearHistory extends ConfirmFormBase {
    *   The purge-history service.
    */
   public function __construct(
-    private readonly PurgeHistoryInterface $history,
+    protected PurgeHistoryInterface $history,
   ) {}
 
   /**

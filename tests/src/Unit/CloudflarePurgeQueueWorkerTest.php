@@ -19,6 +19,8 @@ use Drupal\Core\Queue\RequeueException;
 use Drupal\Core\Queue\SuspendQueueException;
 use Drupal\Core\State\StateInterface;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -29,6 +31,18 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(CloudflarePurgeQueueWorker::class)]
 #[Group('cloudflare_purge')]
 class CloudflarePurgeQueueWorkerTest extends TestCase {
+
+  /**
+   * The next purge result in testOutageState(). NULL means an exception.
+   */
+  private ?CloudflarePurgeResult $purgeResult = NULL;
+
+  /**
+   * The state values in testOutageState().
+   *
+   * @var array<string, mixed>
+   */
+  private array $storedState = [];
 
   /**
    * Builds a worker wired with the given config values.
@@ -48,11 +62,13 @@ class CloudflarePurgeQueueWorkerTest extends TestCase {
    *   (the default) means no full purge has run.
    * @param \Drupal\cloudflare_purge\CredentialResolverInterface|null $credentialResolver
    *   An optional credential resolver; omitted means the worker gets none.
+   * @param \Drupal\Core\State\StateInterface|null $state
+   *   An optional state service, used instead of $lastFullPurge.
    *
    * @return \Drupal\cloudflare_purge\Plugin\QueueWorker\CloudflarePurgeQueueWorker
    *   The worker under test.
    */
-  private function buildWorker(array $configMap, PurgeInterface $purgeService, ?LoggerChannelInterface $logger = NULL, ?QueueFactory $queueFactory = NULL, int $lastFullPurge = 0, ?CredentialResolverInterface $credentialResolver = NULL): CloudflarePurgeQueueWorker {
+  private function buildWorker(array $configMap, PurgeInterface $purgeService, ?LoggerChannelInterface $logger = NULL, ?QueueFactory $queueFactory = NULL, int $lastFullPurge = 0, ?CredentialResolverInterface $credentialResolver = NULL, ?StateInterface $state = NULL): CloudflarePurgeQueueWorker {
     $config = $this->createStub(ImmutableConfig::class);
     $config->method('get')->willReturnCallback(static fn(string $key) => $configMap[$key] ?? NULL);
 
@@ -62,10 +78,12 @@ class CloudflarePurgeQueueWorkerTest extends TestCase {
     $logger ??= $this->createStub(LoggerChannelInterface::class);
     $queueFactory ??= $this->createStub(QueueFactory::class);
 
-    $state = $this->createStub(StateInterface::class);
-    $state->method('get')->willReturnCallback(
-      static fn(string $key, $default = NULL) => $key === 'cloudflare_purge.last_purge_everything' ? $lastFullPurge : $default,
-    );
+    if ($state === NULL) {
+      $state = $this->createStub(StateInterface::class);
+      $state->method('get')->willReturnCallback(
+        static fn(string $key, $default = NULL) => $key === 'cloudflare_purge.last_purge_everything' ? $lastFullPurge : $default,
+      );
+    }
 
     return new CloudflarePurgeQueueWorker(
       [],
@@ -345,6 +363,30 @@ class CloudflarePurgeQueueWorkerTest extends TestCase {
   }
 
   /**
+   * A request that cannot work keeps the limited number of retries.
+   *
+   * No connection is involved, so waiting does not help and suspending would
+   * hold back every other item.
+   */
+  public function testUnusableRequestIsRequeuedNotSuspended(): void {
+    $purgeService = $this->createStub(PurgeInterface::class);
+    $purgeService->method('purgeByTags')
+      ->willReturn(new CloudflarePurgeResult(FALSE, 0, 'Invalid Zone ID format.', retryItems: []));
+
+    $queue = $this->createMock(QueueInterface::class);
+    $queue->expects($this->once())
+      ->method('createItem')
+      ->with($this->callback(static fn(array $item): bool => $item['retries'] === 1))
+      ->willReturn(1);
+
+    $queueFactory = $this->createStub(QueueFactory::class);
+    $queueFactory->method('get')->willReturn($queue);
+
+    $this->buildWorker([], $purgeService, NULL, $queueFactory)
+      ->processItem(['tags' => ['node:1'], 'timestamp' => time(), 'retries' => 0]);
+  }
+
+  /**
    * An item covered by a later full purge is discarded, no API call.
    *
    * The item's timestamp (its freshest invalidation) predates the recorded
@@ -389,7 +431,7 @@ class CloudflarePurgeQueueWorkerTest extends TestCase {
   public function testRequeueFailureThrowsRequeueException(): void {
     $purgeService = $this->createStub(PurgeInterface::class);
     $purgeService->method('purgeByTags')
-      ->willReturn(new CloudflarePurgeResult(FALSE, 500, 'Internal Server Error'));
+      ->willReturn(new CloudflarePurgeResult(FALSE, 400, 'Bad Request'));
 
     $queue = $this->createStub(QueueInterface::class);
     $queue->method('createItem')->willReturn(FALSE);
@@ -413,7 +455,7 @@ class CloudflarePurgeQueueWorkerTest extends TestCase {
   public function testRequeueBackendExceptionThrowsRequeueException(): void {
     $purgeService = $this->createStub(PurgeInterface::class);
     $purgeService->method('purgeByTags')
-      ->willReturn(new CloudflarePurgeResult(FALSE, 500, 'Internal Server Error'));
+      ->willReturn(new CloudflarePurgeResult(FALSE, 400, 'Bad Request'));
 
     $queue = $this->createStub(QueueInterface::class);
     $queue->method('createItem')->willThrowException(new \RuntimeException('Queue backend down'));
@@ -426,6 +468,229 @@ class CloudflarePurgeQueueWorkerTest extends TestCase {
     $this->expectException(RequeueException::class);
 
     $worker->processItem(['tags' => ['node:1'], 'timestamp' => time(), 'retries' => 0]);
+  }
+
+  /**
+   * During an outage an item moves to the end, and the next one stops the run.
+   *
+   * Only one request is sent, and the copy is the same as the item.
+   */
+  public function testOutageMovesItemToTheEnd(): void {
+    $purgeService = $this->createMock(PurgeInterface::class);
+    $purgeService->expects($this->once())
+      ->method('purgeByTags')
+      ->willReturn(new CloudflarePurgeResult(FALSE, 503, 'Unavailable'));
+
+    $item = ['tags' => ['node:1'], 'timestamp' => time() - 60, 'retries' => 2];
+    $queue = $this->createMock(QueueInterface::class);
+    $queue->expects($this->once())->method('createItem')->with($item)->willReturn(2);
+    $queueFactory = $this->createStub(QueueFactory::class);
+    $queueFactory->method('get')->willReturn($queue);
+
+    $worker = $this->buildWorker([], $purgeService, NULL, $queueFactory);
+    $worker->processItem($item);
+
+    $this->expectException(SuspendQueueException::class);
+    $worker->processItem(['tags' => ['node:2'], 'timestamp' => time(), 'retries' => 0]);
+  }
+
+  /**
+   * An item that cannot be copied stays where it is.
+   *
+   * @param bool $throws
+   *   Whether the queue throws an exception instead of returning FALSE.
+   *
+   * @dataProvider failingQueues
+   */
+  #[DataProvider('failingQueues')]
+  public function testOutageKeepsItemThatCannotBeCopied(bool $throws): void {
+    $purgeService = $this->createStub(PurgeInterface::class);
+    $purgeService->method('purgeByTags')->willReturn(new CloudflarePurgeResult(FALSE, 0, 'No answer'));
+
+    $queue = $this->createMock(QueueInterface::class);
+    $create = $queue->expects($this->once())->method('createItem');
+    $throws ? $create->willThrowException(new \RuntimeException('Queue backend down')) : $create->willReturn(FALSE);
+    $queueFactory = $this->createStub(QueueFactory::class);
+    $queueFactory->method('get')->willReturn($queue);
+
+    $this->expectException(SuspendQueueException::class);
+    $this->buildWorker([], $purgeService, NULL, $queueFactory)
+      ->processItem(['tags' => ['node:1'], 'timestamp' => time(), 'retries' => 0]);
+  }
+
+  /**
+   * Provides the two ways a queue can refuse an item.
+   *
+   * @return array<string, array{bool}>
+   *   Whether the queue throws.
+   */
+  public static function failingQueues(): array {
+    return ['returns FALSE' => [FALSE], 'throws' => [TRUE]];
+  }
+
+  /**
+   * A failed item gets one attempt per run, after the other items had theirs.
+   *
+   * @param \Throwable|null $error
+   *   The error of the purge service, or NULL for a refused request.
+   *
+   * @dataProvider purgeErrors
+   */
+  #[DataProvider('purgeErrors')]
+  public function testOneAttemptPerRun(?\Throwable $error): void {
+    $calls = [];
+    $purgeService = $this->createStub(PurgeInterface::class);
+    $purgeService->method('purgeByTags')->willReturnCallback(static function (array $tags) use (&$calls, $error): CloudflarePurgeResult {
+      $calls[] = $tags[0];
+      if ($tags[0] === 'node:2') {
+        return new CloudflarePurgeResult(TRUE, 200, 'ok');
+      }
+      return $error === NULL ? new CloudflarePurgeResult(FALSE, 400, 'Bad Request') : throw $error;
+    });
+    $entries = [];
+    $record = static function (string|\Stringable $message, array $context = []) use (&$entries): void {
+      $entries[] = strtr((string) $message, $context);
+    };
+    $logger = $this->createStub(LoggerChannelInterface::class);
+    $logger->method('error')->willReturnCallback($record);
+    $logger->method('warning')->willReturnCallback($record);
+
+    $items = [];
+    foreach (['node:1', 'node:2', 'node:3'] as $tag) {
+      $items[] = ['tags' => [$tag], 'timestamp' => time(), 'retries' => 0];
+    }
+    $queue = $this->createStub(QueueInterface::class);
+    $queue->method('createItem')->willReturnCallback(static function (array $item) use (&$items): int {
+      $items[] = $item;
+      return count($items);
+    });
+    $queueFactory = $this->createStub(QueueFactory::class);
+    $queueFactory->method('get')->willReturn($queue);
+
+    // One worker for all runs, as a runner that stays active has.
+    $worker = $this->buildWorker([], $purgeService, $logger, $queueFactory);
+    $runs = [];
+    for ($run = 0; $run < 5; $run++) {
+      $calls = [];
+      try {
+        while ($items !== []) {
+          $worker->processItem($items[0]);
+          array_shift($items);
+        }
+      }
+      catch (SuspendQueueException) {
+        // The item stays in the queue.
+      }
+      $runs[] = $calls;
+    }
+
+    $this->assertSame([
+      ['node:1', 'node:2', 'node:3'],
+      ['node:1', 'node:3'],
+      ['node:1', 'node:3'],
+      ['node:1', 'node:3'],
+      [],
+    ], $runs);
+    $this->assertStringNotContainsString('made-up', implode("\n", $entries));
+    $numbers = [];
+    preg_match_all('~attempt \d/\d|after \d attempts~', implode("\n", $entries), $numbers);
+    $this->assertSame(['attempt 1/4', 'attempt 2/4', 'attempt 3/4', 'after 4 attempts'], array_values(array_unique($numbers[0])));
+    if ($error !== NULL) {
+      $this->assertStringContainsString($error::class, $entries[0]);
+    }
+  }
+
+  /**
+   * The state of an outage is written only when it changes.
+   */
+  public function testOutageState(): void {
+    $purgeService = $this->createStub(PurgeInterface::class);
+    $purgeService->method('purgeByTags')->willReturnCallback(function (): CloudflarePurgeResult {
+      return $this->purgeResult ?? throw new \RuntimeException('made-up text');
+    });
+    $writes = [];
+    $state = $this->createStub(StateInterface::class);
+    $state->method('get')->willReturnCallback(function (string $key, mixed $default = NULL): mixed {
+      return $this->storedState[$key] ?? $default;
+    });
+    $state->method('set')->willReturnCallback(function (string $key, mixed $value) use (&$writes): void {
+      $this->storedState[$key] = $value;
+      $writes[] = 'set';
+    });
+    $state->method('delete')->willReturnCallback(function (string $key) use (&$writes): void {
+      unset($this->storedState[$key]);
+      $writes[] = 'delete';
+    });
+    $queue = $this->createStub(QueueInterface::class);
+    $queue->method('createItem')->willReturn(1);
+    $queueFactory = $this->createStub(QueueFactory::class);
+    $queueFactory->method('get')->willReturn($queue);
+
+    $steps = [
+      [new CloudflarePurgeResult(TRUE, 200, 'ok'), []],
+      [new CloudflarePurgeResult(FALSE, 0, 'No answer'), ['set']],
+      [new CloudflarePurgeResult(FALSE, 503, 'Server error'), ['set']],
+      // The module's own rate limit has this status too.
+      [new CloudflarePurgeResult(FALSE, 429, 'Rate limit'), ['set']],
+      [new CloudflarePurgeResult(FALSE, 0, 'No valid Zone ID', retryItems: []), ['set']],
+      [NULL, ['set']],
+      [new CloudflarePurgeResult(FALSE, 400, 'Bad request'), ['set', 'delete']],
+      [new CloudflarePurgeResult(TRUE, 200, 'ok'), ['set', 'delete']],
+      [new CloudflarePurgeResult(FALSE, 502, 'Server error'), ['set', 'delete', 'set']],
+      [new CloudflarePurgeResult(TRUE, 200, 'ok'), ['set', 'delete', 'set', 'delete']],
+    ];
+    foreach ($steps as $step => [$this->purgeResult, $expected]) {
+      try {
+        $this->buildWorker([], $purgeService, NULL, $queueFactory, 0, NULL, $state)
+          ->processItem(['tags' => ['node:1'], 'timestamp' => time(), 'retries' => 0]);
+      }
+      catch (SuspendQueueException) {
+        // The rate limit.
+      }
+      $this->assertSame($expected, $writes, "Step $step");
+    }
+    $this->assertSame([], $this->storedState);
+  }
+
+  /**
+   * After a partial purge only the other tags are sent again.
+   *
+   * @param int $statusCode
+   *   The status of the result.
+   *
+   * @testWith [0]
+   *           [429]
+   */
+  #[TestWith([0])]
+  #[TestWith([429])]
+  public function testPartialPurgeKeepsTheOtherTags(int $statusCode): void {
+    $purgeService = $this->createMock(PurgeInterface::class);
+    $purgeService->expects($this->once())->method('purgeByTags')
+      ->willReturn(new CloudflarePurgeResult(FALSE, $statusCode, 'Purged 2 of 3 tags.', purgedCount: 2, retryItems: ['node:3']));
+    $item = ['tags' => ['node:1', 'node:2', 'node:3'], 'timestamp' => time() - 60, 'retries' => 1];
+    $queue = $this->createMock(QueueInterface::class);
+    $queue->expects($this->once())->method('createItem')->with(['tags' => ['node:3']] + $item)->willReturn(1);
+    $queueFactory = $this->createStub(QueueFactory::class);
+    $queueFactory->method('get')->willReturn($queue);
+
+    $worker = $this->buildWorker([], $purgeService, NULL, $queueFactory);
+    $worker->processItem($item);
+    $this->expectException(SuspendQueueException::class);
+    $worker->processItem(['tags' => ['node:3']] + $item);
+  }
+
+  /**
+   * Provides the ways a purge can fail.
+   *
+   * @return array<string, array{\Throwable|null}>
+   *   The error.
+   */
+  public static function purgeErrors(): array {
+    return [
+      'refused request' => [NULL],
+      'exception' => [new \RuntimeException('made-up text')],
+      'PHP error' => [new \TypeError('made-up text')],
+    ];
   }
 
 }

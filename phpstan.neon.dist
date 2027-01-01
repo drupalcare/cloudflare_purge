@@ -4,8 +4,10 @@ parameters:
     - src
     - tests
   excludePaths:
-    # Drush is an optional dependency and not available in composer.
-    - src/Commands/CloudflarePurgeCommands.php
+    # Drush is an optional dependency and not available in composer. The class
+    # is not analysed, but a test uses it, so PHPStan has to know it.
+    analyse:
+      - src/Commands/CloudflarePurgeCommands.php
   treatPhpDocTypesAsCertain: false
   ignoreErrors:
     # Database query interface doesn't expose execute() in type hints.
@@ -38,6 +40,12 @@ parameters:
     -
       message: '#Method.*::determinePurgeType\(\) never returns string so it can be removed from the return type#'
       reportUnmatched: false
+    # Core's generate-proxy-class.php writes this file. The property is unset
+    # until the service is loaded, but the generated docblock does not say so.
+    -
+      identifier: isset.property
+      path: src/ProxyClass/Purge.php
+      count: 1
     # False positive: PHPUnit's CoversMethod is declared IS_REPEATABLE, but
     # PHPStan's bundled PHPUnit stub marks it non-repeatable.
     -

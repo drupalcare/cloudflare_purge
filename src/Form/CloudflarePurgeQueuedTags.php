@@ -14,6 +14,7 @@ use Drupal\Core\Datetime\DateFormatterInterface;
 use Drupal\Core\Form\FormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Queue\QueueFactory;
+use Drupal\Core\State\StateInterface;
 use Drupal\Core\Url;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 
@@ -45,13 +46,16 @@ final class CloudflarePurgeQueuedTags extends FormBase {
    *   The queue factory.
    * @param \Drupal\Core\Datetime\DateFormatterInterface $dateFormatter
    *   The date formatter service.
+   * @param \Drupal\Core\State\StateInterface|null $state
+   *   The state service, or NULL to leave out the note about an outage.
    */
   public function __construct(
-    private readonly PendingTagsStoreInterface $pendingTagsStore,
-    private readonly PendingTagDrainerInterface $drainer,
-    private readonly QueueBacklogAdvisorInterface $backlogAdvisor,
-    private readonly QueueFactory $queueFactory,
-    private readonly DateFormatterInterface $dateFormatter,
+    protected PendingTagsStoreInterface $pendingTagsStore,
+    protected PendingTagDrainerInterface $drainer,
+    protected QueueBacklogAdvisorInterface $backlogAdvisor,
+    protected QueueFactory $queueFactory,
+    protected DateFormatterInterface $dateFormatter,
+    protected ?StateInterface $state = NULL,
   ) {}
 
   /**
@@ -64,6 +68,7 @@ final class CloudflarePurgeQueuedTags extends FormBase {
       $container->get('cloudflare_purge.queue_backlog_advisor'),
       $container->get('queue'),
       $container->get('date.formatter'),
+      $container->get('state'),
     );
   }
 
@@ -106,12 +111,11 @@ final class CloudflarePurgeQueuedTags extends FormBase {
       return $form;
     }
 
-    if ($useQueue) {
-      // Advisory backlog warnings only apply while queueing is enabled.
-      foreach ($this->backlogAdvisor->getWarnings() as $warning) {
-        $this->messenger()->addWarning($warning);
-      }
+    foreach ($this->backlogAdvisor->getWarnings() as $warning) {
+      $this->messenger()->addWarning($warning);
+    }
 
+    if ($useQueue) {
       $form['description'] = [
         '#type' => 'markup',
         '#markup' => '<p>' . $this->t('Cache tags invalidated while auto-purge is queueing are merged into a deduplicated set here, so repeated invalidations of the same tag (a resave, several entities sharing a listing tag, etc.) never create duplicate purge requests. On every cron run, they are drained oldest-first into <a href=":limits">Cloudflare-sized</a> queue items for the <a href=":history">purge queue worker</a> to process.', [
@@ -129,10 +133,14 @@ final class CloudflarePurgeQueuedTags extends FormBase {
       }
     }
     else {
-      // Queueing was turned off, but tags queued beforehand are still here.
-      // Cron drains them regardless of the setting; explain that and offer to
-      // process them now so they are never stranded.
-      $this->messenger()->addWarning($this->t('Automatic purging is no longer using the queue, but some cache tags queued beforehand are still being processed. They are drained and purged automatically on cron; anything still pending a drain can be processed now below.'));
+      // Tags wait here from before queueing was turned off, or because they
+      // could not be purged at once. Cron drains them in both cases.
+      $this->messenger()->addWarning($this->t('Automatic purging does not use the queue, but some cache tags are waiting. They were queued before the queue was turned off, or Cloudflare could not purge them at once. Cron purges them.'));
+    }
+
+    // Tags wait for the same reasons as in hook_cron().
+    if ($pendingCount > 0 && $queueItemCount > 0 && $config->get('queue_max_age_enabled') !== TRUE && $this->state?->get(CloudflareCacheTagInvalidator::OUTAGE_STATE_KEY) === TRUE) {
+      $this->messenger()->addWarning($this->t('Cloudflare was not available when cron last tried to purge. New cache tags wait here, and cron adds them to the queue after Cloudflare answers again, or after six hours.'));
     }
 
     $rows = [

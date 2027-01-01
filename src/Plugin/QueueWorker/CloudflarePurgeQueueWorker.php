@@ -54,6 +54,18 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
   private const MAX_RETRIES = 3;
 
   /**
+   * Whether the rest of this run must wait, mostly because of an outage.
+   */
+  protected bool $outage = FALSE;
+
+  /**
+   * The items that this run put back in the queue, keyed by hash.
+   *
+   * @var array<string, true>
+   */
+  protected array $requeued = [];
+
+  /**
    * Constructs a CloudflarePurgeQueueWorker.
    *
    * @param array<string, mixed> $configuration
@@ -81,12 +93,12 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
     array $configuration,
     $plugin_id,
     $plugin_definition,
-    private readonly PurgeInterface $purgeService,
-    private readonly LoggerChannelInterface $logger,
-    private readonly QueueFactory $queueFactory,
-    private readonly ConfigFactoryInterface $configFactory,
-    private readonly StateInterface $state,
-    private readonly ?CredentialResolverInterface $credentialResolver = NULL,
+    protected PurgeInterface $purgeService,
+    protected LoggerChannelInterface $logger,
+    protected QueueFactory $queueFactory,
+    protected ConfigFactoryInterface $configFactory,
+    protected StateInterface $state,
+    protected ?CredentialResolverInterface $credentialResolver = NULL,
   ) {
     parent::__construct($configuration, $plugin_id, $plugin_definition);
   }
@@ -117,6 +129,14 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
    * {@inheritdoc}
    */
   public function processItem($data): void {
+    // Core and Drush use one worker object for a whole run. Every other item
+    // would fail too, so keep this one and stop the run after one request.
+    if ($this->outage) {
+      $this->outage = FALSE;
+      $this->requeued = [];
+      throw new SuspendQueueException('Cloudflare is not available');
+    }
+
     // Validate data structure.
     if (!is_array($data)) {
       $this->logger->warning('Invalid queue item: expected array, got @type.', [
@@ -175,6 +195,13 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
       return;
     }
 
+    // The queue is read in order, so every other item had its turn when a
+    // requeued item comes back. Its next attempt is in the next run.
+    if (isset($this->requeued[$this->itemHash($tags, $timestamp, $retries)])) {
+      $this->requeued = [];
+      throw new SuspendQueueException('The remaining Cloudflare purges are tried again in the next run');
+    }
+
     // Log if item has been in queue for too long.
     if ($age > self::MAX_AGE_WARNING) {
       $this->logger->notice('Processing Cloudflare purge item that was queued @age seconds ago.', [
@@ -190,6 +217,13 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
     $failureMessage = '';
     try {
       $result = $this->purgeService->purgeByTags($tags, FALSE);
+
+      // Any answer ends an outage. A 429 can come from this module's own rate
+      // limit, without a request, so it changes nothing.
+      $status = $result->getStatusCode();
+      if ($status > 0 && $status < 500 && !$result->isRateLimited()) {
+        $this->storeOutage(FALSE);
+      }
 
       if ($result->isSuccess()) {
         // Only record successful purges when detailed logging is enabled,
@@ -212,6 +246,13 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
       // core's catch block also releases the original.
       if ($result->isRateLimited()) {
         $this->logger->warning('Rate limited while purging cache tags. Suspending queue.');
+        $left = $result->getRetryItems() ?: $tags;
+        if (count($left) < count($tags)) {
+          // Some tags were purged, so only the others are sent again.
+          $this->moveToEnd(['tags' => $left] + $data);
+          $this->outage = TRUE;
+          return;
+        }
         throw new SuspendQueueException('Cloudflare rate limit reached');
       }
 
@@ -229,22 +270,73 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
         return;
       }
 
+      // Cloudflare cannot be reached or has a server error. This does not use
+      // up a retry, because it says nothing about the item.
+      if ($result->isTemporaryFailure()) {
+        $this->logger->warning('Cloudflare is not available: @message. Suspending queue.', [
+          '@message' => rtrim($result->getMessage(), '.'),
+        ]);
+        $this->storeOutage(TRUE);
+        $this->moveToEnd(['tags' => $result->getRetryItems() ?: $tags] + $data);
+        $this->outage = TRUE;
+        return;
+      }
+
       // Retriable failure: fall through to handleFailure() below.
       $failureMessage = $result->getMessage();
     }
     catch (SuspendQueueException $e) {
       throw $e;
     }
-    catch (\Exception $e) {
-      $this->logger->error('Queue worker exception during cache tag purge: @message', [
-        '@message' => $e->getMessage(),
+    catch (\Throwable $e) {
+      $this->logger->error('Cache tags could not be purged because of an unexpected error (@type). Check the Cloudflare credentials and the modules that provide them.', [
+        '@type' => get_debug_type($e),
       ]);
-      $failureMessage = $e->getMessage();
+      $failureMessage = 'Unexpected error (' . get_debug_type($e) . ')';
     }
 
     // Every path that reaches here assigned $failureMessage a string (success,
-    // auth error and rate limiting all returned or threw above).
+    // auth error, rate limiting and outages all returned or threw above).
     $this->handleFailure($tags, $timestamp, $retries, $failureMessage);
+  }
+
+  /**
+   * Stores for hook_cron() whether Cloudflare is available.
+   *
+   * @param bool $outage
+   *   TRUE when Cloudflare is not available.
+   */
+  private function storeOutage(bool $outage): void {
+    $key = CloudflareCacheTagInvalidator::OUTAGE_STATE_KEY;
+    if (($this->state->get($key) === TRUE) === $outage) {
+      return;
+    }
+    $outage ? $this->state->set($key, TRUE) : $this->state->delete($key);
+  }
+
+  /**
+   * Puts a copy of an item at the end of the queue.
+   *
+   * Core deletes the original when processItem() returns. A released item
+   * would be the first one again in the next run, so an item that fails in
+   * every run would hold back all the others.
+   *
+   * @param array<string, mixed> $data
+   *   The item.
+   *
+   * @throws \Drupal\Core\Queue\SuspendQueueException
+   *   When the queue does not take the copy, so core keeps the original.
+   */
+  private function moveToEnd(array $data): void {
+    try {
+      $itemId = $this->queueFactory->get(CloudflareCacheTagInvalidator::QUEUE_NAME)->createItem($data);
+    }
+    catch (\Throwable) {
+      $itemId = FALSE;
+    }
+    if ($itemId === FALSE) {
+      throw new SuspendQueueException('Cloudflare is not available');
+    }
   }
 
   /**
@@ -263,17 +355,37 @@ final class CloudflarePurgeQueueWorker extends QueueWorkerBase implements Contai
     if ($retries < self::MAX_RETRIES) {
       $this->logger->warning('Failed to purge cache tags (attempt @attempt/@max): @message. Requeueing.', [
         '@attempt' => $retries + 1,
-        '@max' => self::MAX_RETRIES,
+        '@max' => self::MAX_RETRIES + 1,
         '@message' => $message,
       ]);
+      // The original comes back when the queue does not take the new item.
+      $this->requeued[$this->itemHash($tags, $timestamp, $retries)] = TRUE;
+      $this->requeued[$this->itemHash($tags, $timestamp, $retries + 1)] = TRUE;
       $this->requeueWithRetry($tags, $timestamp, $retries + 1);
     }
     else {
       $this->logger->error('Queue worker failed to purge cache tags after @max attempts: @message', [
-        '@max' => self::MAX_RETRIES,
+        '@max' => self::MAX_RETRIES + 1,
         '@message' => $message,
       ]);
     }
+  }
+
+  /**
+   * Returns a hash that identifies a queue item.
+   *
+   * @param array<int, string> $tags
+   *   The cache tags.
+   * @param int $timestamp
+   *   The queue timestamp.
+   * @param int $retries
+   *   The retry count.
+   *
+   * @return string
+   *   The hash.
+   */
+  private function itemHash(array $tags, int $timestamp, int $retries): string {
+    return hash('sha256', serialize([$tags, $timestamp, $retries]));
   }
 
   /**

@@ -44,8 +44,8 @@ final class CloudflarePurgeSettingsForm extends ConfigFormBase {
   public function __construct(
     ConfigFactoryInterface $configFactory,
     TypedConfigManagerInterface $typedConfigManager,
-    private readonly EntityTypeManagerInterface $entityTypeManager,
-    private readonly QueueBacklogAdvisorInterface $backlogAdvisor,
+    protected EntityTypeManagerInterface $entityTypeManager,
+    protected QueueBacklogAdvisorInterface $backlogAdvisor,
   ) {
     parent::__construct($configFactory, $typedConfigManager);
   }

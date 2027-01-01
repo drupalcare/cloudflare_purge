@@ -17,6 +17,7 @@ use Drupal\Core\Messenger\MessengerInterface;
 use Drupal\Core\State\StateInterface;
 use Drupal\Tests\UnitTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * Tests the Purge service's batching, aggregation and rate-limit handling.
@@ -58,11 +59,13 @@ final class PurgeBatchingTest extends UnitTestCase {
    *   The API mock.
    * @param string $zoneId
    *   The resolved Zone ID (defaults to a valid 32-char hex string).
+   * @param string $prefix
+   *   The prefix that the formatter adds to each tag.
    *
    * @return \Drupal\cloudflare_purge\Purge
    *   The service under test.
    */
-  private function buildPurge(array $configMap, CloudflarePurgeApiInterface $api, string $zoneId = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4'): Purge {
+  private function buildPurge(array $configMap, CloudflarePurgeApiInterface $api, string $zoneId = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', string $prefix = ''): Purge {
     $config = $this->createStub(ImmutableConfig::class);
     $config->method('get')->willReturnCallback(static fn(string $key) => $configMap[$key] ?? NULL);
 
@@ -79,7 +82,9 @@ final class PurgeBatchingTest extends UnitTestCase {
     ]);
 
     $formatter = $this->createStub(CacheTagFormatterInterface::class);
-    $formatter->method('formatForWire')->willReturnArgument(0);
+    $formatter->method('formatForWire')->willReturnCallback(
+      static fn(array $tags): array => array_map(static fn(string $tag): string => $prefix . $tag, $tags),
+    );
 
     // Stateful rate-limit store, seeded in the current minute at count 0.
     // Captured by reference so per-request increments persist across calls
@@ -319,6 +324,74 @@ final class PurgeBatchingTest extends UnitTestCase {
 
     $this->assertSame(0, $calls);
     $this->assertFalse($result->isSuccess());
+  }
+
+  /**
+   * The result names the tags to retry, as Drupal knows them.
+   *
+   * @param int[] $statusCodes
+   *   The answer to each request, in order.
+   * @param int[] $retryNumbers
+   *   The numbers of the first and the last tag to retry, or an empty array.
+   *
+   * @dataProvider partialPurges
+   */
+  #[DataProvider('partialPurges')]
+  public function testPartialPurgeNamesTagsToRetry(array $statusCodes, array $retryNumbers): void {
+    $api = $this->createStub(CloudflarePurgeApiInterface::class);
+    $api->method('purgeByTags')
+      ->willReturnCallback(static function () use (&$statusCodes): CloudflarePurgeResult {
+        $code = (int) array_shift($statusCodes);
+        return new CloudflarePurgeResult($code === 200, $code, 'x');
+      });
+
+    $purge = $this->buildPurge(['rate_limit_enabled' => FALSE, 'logging_enabled' => FALSE], $api, prefix: 'site-');
+    $result = $purge->purgeByTags($this->makeTags(250), FALSE);
+
+    $expected = $retryNumbers === [] ? [] : array_map(static fn(int $i): string => "node:{$i}", range(...$retryNumbers));
+    $this->assertSame($expected, $result->getRetryItems());
+    $this->assertSame($expected !== [], $result->isTemporaryFailure());
+  }
+
+  /**
+   * Provides answers to three requests of 100, 100 and 50 tags.
+   *
+   * @return array<string, array{int[], int[]}>
+   *   The status codes, and the first and last tag to retry.
+   */
+  public static function partialPurges(): array {
+    return [
+      'server error in the middle' => [[200, 503, 200], [101, 200]],
+      'no answer at the end' => [[200, 200, 0], [201, 250]],
+      'rate limit stops the rest' => [[200, 429], [101, 250]],
+      'bad request is not retried' => [[200, 400, 200], []],
+      'refused token is not retried' => [[200, 403], []],
+      'server error before a refused token' => [[503, 403], [1, 100]],
+    ];
+  }
+
+  /**
+   * The module's own rate limit keeps the tags that were not sent.
+   */
+  public function testLocalRateLimitNamesTagsToRetry(): void {
+    $api = $this->createStub(CloudflarePurgeApiInterface::class);
+    $api->method('purgeByTags')->willReturn(new CloudflarePurgeResult(TRUE, 200, 'ok'));
+    $purge = $this->buildPurge(['rate_limit_enabled' => TRUE, 'rate_limit_per_minute' => 2], $api);
+
+    $tags = $this->makeTags(250);
+    $this->assertSame(array_slice($tags, 200), $purge->purgeByTags($tags, FALSE)->getRetryItems());
+    // The limit is used up, so nothing of the next call is sent.
+    $result = $purge->purgeByTags(['node:1'], FALSE);
+    $this->assertTrue($result->isTemporaryFailure());
+    $this->assertNull($result->getRetryItems());
+  }
+
+  /**
+   * A purge that cannot start is not worth a retry.
+   */
+  public function testMissingZoneIsNotTemporary(): void {
+    $purge = $this->buildPurge([], $this->createStub(CloudflarePurgeApiInterface::class), '');
+    $this->assertFalse($purge->purgeByTags(['node:1'], FALSE)->isTemporaryFailure());
   }
 
 }

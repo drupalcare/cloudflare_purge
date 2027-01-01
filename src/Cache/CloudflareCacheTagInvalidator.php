@@ -39,6 +39,14 @@ final class CloudflareCacheTagInvalidator implements CacheTagsInvalidatorInterfa
   public const LAST_FULL_PURGE_STATE_KEY = 'cloudflare_purge.last_purge_everything';
 
   /**
+   * State key that is TRUE while Cloudflare is not available.
+   *
+   * Written by the queue worker. While it is set and the queue has an item,
+   * hook_cron() leaves new tags in the pending set.
+   */
+  public const OUTAGE_STATE_KEY = 'cloudflare_purge.outage';
+
+  /**
    * Constructs a CloudflareCacheTagInvalidator.
    *
    * @param \Drupal\cloudflare_purge\PurgeInterface $purgeService
@@ -146,8 +154,8 @@ final class CloudflareCacheTagInvalidator implements CacheTagsInvalidatorInterfa
       $this->purgeService->purgeEverything(FALSE);
     }
     catch (\Throwable $e) {
-      $this->logger->error('Failed to purge Cloudflare cache on full cache flush: @message', [
-        '@message' => $e->getMessage(),
+      $this->logger->error('Failed to purge Cloudflare cache on full cache flush because of an unexpected error (@type). Check the Cloudflare credentials and the modules that provide them.', [
+        '@type' => get_debug_type($e),
       ]);
     }
   }
@@ -167,8 +175,8 @@ final class CloudflareCacheTagInvalidator implements CacheTagsInvalidatorInterfa
       return $this->purgeService->hasCredentials();
     }
     catch (\Throwable $e) {
-      $this->logger->error('Cloudflare purge skipped: the purge service could not be built: @message', [
-        '@message' => $e->getMessage(),
+      $this->logger->error('Cloudflare purge skipped: the purge service could not be built (@type). Check the Cloudflare credentials and the modules that provide them.', [
+        '@type' => get_debug_type($e),
       ]);
       return FALSE;
     }
@@ -200,6 +208,10 @@ final class CloudflareCacheTagInvalidator implements CacheTagsInvalidatorInterfa
   /**
    * Immediately purges tags from Cloudflare.
    *
+   * Tags that could not be purged for a reason that can pass go to the pending
+   * store. hook_cron() drains it even when queueing is turned off, so the
+   * purge happens later instead of being lost.
+   *
    * @param array<int, string> $tags
    *   The cache tags to purge.
    */
@@ -207,12 +219,22 @@ final class CloudflareCacheTagInvalidator implements CacheTagsInvalidatorInterfa
     // The Purge service splits the tags into Cloudflare-sized batches itself,
     // so hand it the full set rather than pre-chunking here.
     try {
-      $this->purgeService->purgeByTags($tags, FALSE);
+      $result = $this->purgeService->purgeByTags($tags, FALSE);
     }
     catch (\Throwable $e) {
-      $this->logger->error('Failed to purge cache tags: @message', [
-        '@message' => $e->getMessage(),
+      $this->logger->error('Failed to purge cache tags because of an unexpected error (@type). Check the Cloudflare credentials and the modules that provide them.', [
+        '@type' => get_debug_type($e),
       ]);
+      return;
+    }
+
+    if ($result->isTemporaryFailure()) {
+      $retryTags = $result->getRetryItems() ?? $tags;
+      $this->logger->warning('Cloudflare could not purge @count cache tag(s) now: @message. They are kept, and cron will purge them.', [
+        '@count' => count($retryTags),
+        '@message' => rtrim($result->getMessage(), '.'),
+      ]);
+      $this->queueTags($retryTags);
     }
   }
 

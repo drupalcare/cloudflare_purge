@@ -98,6 +98,7 @@ final class Purge implements PurgeInterface {
         success: FALSE,
         statusCode: 0,
         message: 'Invalid or missing credentials',
+        retryItems: [],
       );
     }
 
@@ -151,6 +152,7 @@ final class Purge implements PurgeInterface {
         success: FALSE,
         statusCode: 0,
         message: 'Invalid or missing credentials',
+        retryItems: [],
       );
     }
 
@@ -188,16 +190,17 @@ final class Purge implements PurgeInterface {
         success: FALSE,
         statusCode: 0,
         message: 'Invalid or missing credentials',
+        retryItems: [],
       );
     }
 
     // Apply the shared wire transform (prefix + optional hashing) so the
     // purged tokens match exactly what the response subscriber emits in the
     // Cache-Tag header.
-    $tags = $this->cacheTagFormatter->formatForWire($tags);
+    $wireTags = $this->cacheTagFormatter->formatForWire($tags);
 
-    return $this->purgeItemsInBatches(
-      $tags,
+    $result = $this->purgeItemsInBatches(
+      $wireTags,
       self::TYPE_TAGS,
       $showMessage,
       fn(array $batch): CloudflarePurgeResult => $this->cloudflarePurgeApi->purgeByTags(
@@ -209,6 +212,8 @@ final class Purge implements PurgeInterface {
         tags: $batch,
       ),
     );
+
+    return $this->withDrupalTags($result, $tags);
   }
 
   /**
@@ -230,6 +235,7 @@ final class Purge implements PurgeInterface {
         success: FALSE,
         statusCode: 0,
         message: 'Invalid or missing credentials',
+        retryItems: [],
       );
     }
 
@@ -278,6 +284,7 @@ final class Purge implements PurgeInterface {
         success: FALSE,
         statusCode: 0,
         message: 'Invalid or missing credentials',
+        retryItems: [],
       );
     }
 
@@ -333,6 +340,7 @@ final class Purge implements PurgeInterface {
         success: FALSE,
         statusCode: 0,
         message: $this->emptyItemsMessage($type),
+        retryItems: [],
       );
       if ($showMessage) {
         // Display a translated message rather than echoing the result's
@@ -383,10 +391,12 @@ final class Purge implements PurgeInterface {
     // batches.
     $purged = 0;
     $stopResult = NULL;
-    foreach ($batches as $batch) {
+    $retryItems = [];
+    foreach ($batches as $index => $batch) {
       $rateLimitResult = $this->checkRateLimit(FALSE);
       if ($rateLimitResult !== NULL) {
         $stopResult = $rateLimitResult;
+        $retryItems = array_merge($retryItems, ...array_slice($batches, $index));
         break;
       }
       $batchResult = $apiCall($batch);
@@ -400,7 +410,15 @@ final class Purge implements PurgeInterface {
       // and the next batch is still attempted.
       if ($batchResult->isRateLimited() || $batchResult->isAuthenticationError()) {
         $stopResult = $batchResult;
+        // A rate limit passes, so this batch and the ones that were not sent
+        // can be sent later. A refused token is not retried.
+        if ($batchResult->isRateLimited()) {
+          $retryItems = array_merge($retryItems, ...array_slice($batches, $index));
+        }
         break;
+      }
+      if ($batchResult->isTemporaryFailure()) {
+        $retryItems = array_merge($retryItems, $batch);
       }
     }
 
@@ -413,6 +431,7 @@ final class Purge implements PurgeInterface {
       statusCode: $statusCode,
       message: sprintf('Purged %d of %d %s.', $purged, $total, $this->typeLabel($type)),
       purgedCount: $purged,
+      retryItems: $success ? NULL : $retryItems,
     );
 
     if ($showMessage) {
@@ -458,6 +477,46 @@ final class Purge implements PurgeInterface {
       message: $result->getMessage(),
       data: $result->getData(),
       purgedCount: $count,
+    );
+  }
+
+  /**
+   * Returns a copy of a tag result that names Drupal's tags to retry.
+   *
+   * The batches work on wire tokens, which can carry a prefix and be hashed.
+   * The pending store keeps the tags as Drupal knows them, because they are
+   * formatted again when they are purged.
+   *
+   * @param \Drupal\cloudflare_purge\CloudflarePurgeResult $result
+   *   The result to copy.
+   * @param array<int|string, string> $tags
+   *   The tags before they were formatted.
+   *
+   * @return \Drupal\cloudflare_purge\CloudflarePurgeResult
+   *   The result, unchanged when it names no items to retry.
+   */
+  private function withDrupalTags(CloudflarePurgeResult $result, array $tags): CloudflarePurgeResult {
+    $retryItems = $result->getRetryItems() ?? [];
+    if ($retryItems === []) {
+      return $result;
+    }
+
+    $retry = array_flip($retryItems);
+    $retryTags = [];
+    foreach ($tags as $tag) {
+      $wireTag = ItemBatcher::sanitize($this->cacheTagFormatter->formatForWire([$tag]))[0] ?? NULL;
+      if ($wireTag !== NULL && isset($retry[$wireTag])) {
+        $retryTags[] = $tag;
+      }
+    }
+
+    return new CloudflarePurgeResult(
+      success: $result->isSuccess(),
+      statusCode: $result->getStatusCode(),
+      message: $result->getMessage(),
+      data: $result->getData(),
+      purgedCount: $result->getPurgedCount(),
+      retryItems: array_values(array_unique($retryTags)),
     );
   }
 
@@ -569,6 +628,15 @@ final class Purge implements PurgeInterface {
       }
     }
 
+    // Header values have no white space or control characters inside.
+    foreach (['bearer_token', 'email', 'authorization'] as $name) {
+      if (preg_match('/[\s\p{C}\p{Z}]/u', $credentials[$name] ?? '') !== 0) {
+        $this->messenger->addError($this->t('The Cloudflare credentials have white space or a control character inside a value. Enter them again.'));
+        $this->logger->error('Cloudflare purge failed: the credentials have white space or a control character inside a value.');
+        return FALSE;
+      }
+    }
+
     return TRUE;
   }
 
@@ -669,19 +737,15 @@ final class Purge implements PurgeInterface {
   /**
    * Checks if the rate limit has been exceeded.
    *
+   * The counter is kept in Drupal's state, so servers that share a database
+   * share it. It applies to every purge entry point, including Drush, because
+   * they all use the purge service.
+   *
    * @param bool $showMessage
    *   Whether to display an error message if rate limited.
    *
    * @return \Drupal\cloudflare_purge\CloudflarePurgeResult|null
    *   Returns a rate limit error result if limit exceeded, NULL if OK.
-   *
-   * @note MULTI-SERVER LIMITATION: This rate limiting uses Drupal's State API,
-   *   which stores data per-server. In load-balanced environments, each server
-   *   maintains its counter, potentially allowing `maxPerMinute * numServers`
-   *   requests per minute. For strict rate limiting across multiple servers,
-   *   consider using a shared storage like Redis or database-backed counters.
-   *   This applies to every purge entry point, including Drush, since they all
-   *   route through the purge service.
    */
   private function checkRateLimit(bool $showMessage): ?CloudflarePurgeResult {
     // Check if rate limiting is enabled.
