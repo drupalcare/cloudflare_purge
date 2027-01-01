@@ -45,6 +45,10 @@ include:
 # have to be overridden, or the job appears in the pipeline and is silently
 # skipped behind a manual composer prerequisite -- green pipeline, no coverage.
 variables:
+  # Core 11.5+ fails a test on any deprecation. The ones raised by core and Drush are
+  # listed in .deprecation-ignore.txt; this module's own still fail.
+  # https://project.pages.drupalcode.org/gitlab_templates/jobs/phpunit/#deprecations
+  DRUPAL_DEPRECATION_FILTER_CONFIG: '{"projectIgnoreFile":"$CI_PROJECT_DIR/.deprecation-ignore.txt"}'
   OPT_IN_TEST_PREVIOUS_MAJOR: '1'
   _AUTORUN_PREVIOUS_MAJOR: 'all'
   OPT_IN_TEST_PREVIOUS_MINOR: '1'

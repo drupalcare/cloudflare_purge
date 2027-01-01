@@ -1,0 +1,17 @@
+# Deprecations raised by Drupal core and its libraries, not by this module.
+# The drupal.org CI template appends core's own ignore list to this file.
+# See https://www.drupal.org/node/3285162 for the format.
+# Remove each line once core ships the fix upstream.
+
+# Twig 3.x: core's FilesystemLoader::addPath() lacks the new $check argument.
+%The "Drupal\\Core\\Template\\Loader\\FilesystemLoader::addPath\(\)" method will require a new "bool \$check" argument in the next major version of its parent class "Twig\\Loader\\FilesystemLoader"%
+
+# Guzzle 8.5: a core or library caller still uses Utils::defaultUserAgent().
+%Since guzzlehttp/guzzle 8\.5: GuzzleHttp\\Utils::defaultUserAgent\(\) is deprecated%
+
+# Drush: DrushCommands does not declare the return type of currentState() yet.
+%Method "Consolidation\\AnnotatedCommand\\State\\SavableState::currentState\(\)" might add "State" as a native return type declaration in the future\. Do the same in implementation "Drush\\Commands\\DrushCommands"%
+
+# Drush 14: the logger of DrushCommands is deprecated in favour of a Console command.
+# This module keeps DrushCommands while it supports Drush 12 and 13.
+%Since drush/drush 14\.0\.0: Convert to a Console command and inject a Logger%
